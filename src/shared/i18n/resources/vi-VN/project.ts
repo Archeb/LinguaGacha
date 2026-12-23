@@ -3,6 +3,7 @@ import type { zh_cn_project } from "../zh-CN/project";
 import type { LocaleMessageSchema } from "../../types";
 
 export const vi_vn_project = {
+  main: { name: "Phiên chính" },
   temporary: { name: "Chưa đặt tên" },
   language: {
     short: en_us_project.language.short,

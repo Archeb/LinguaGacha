@@ -54,6 +54,7 @@ const SNAPSHOT_DEFAULTS = {
   translation_save_mode: "PROJECT" as TranslationSaveMode,
   translation_fixed_path: "",
   output_folder_open_on_finish: false,
+  sound_enable: true,
   request_timeout: 180,
   preceding_lines_threshold: 0,
   following_lines_threshold: 0,

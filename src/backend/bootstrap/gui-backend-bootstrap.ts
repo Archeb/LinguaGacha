@@ -1,4 +1,5 @@
 import path from "node:path";
+import { AGENT_SCHEDULE_EVENT_TOPIC } from "../../shared/agent";
 import { is_temporary_project_file_name } from "../app/app-path-service";
 import type { AppLanguage } from "../../domain/app-language";
 import { AgentExecutionRuntime } from "../agent/execution/runtime";
@@ -9,6 +10,9 @@ import type { ImageTextHost } from "../../shared/image-text";
 import type { AgentImageHost } from "../../shared/agent-image";
 import { AgentImageService } from "../agent/agent-image-service";
 import { AgentService, load_agent_resources } from "../agent/agent-service";
+import { AgentSchedule } from "../agent/agent-schedule";
+import { AgentSubagentManager, create_memory_agent_store } from "../agent/agent-subagent";
+import { ProjectOperationGate } from "../runtime-operation-gate";
 import { AgentWorkspaceDirectories } from "../agent/workspace/directories";
 import { default_native_fs } from "../../native/native-fs";
 import { AgentWorkspaceService } from "../agent/workspace/service";
@@ -54,6 +58,8 @@ export class GuiBackendBootstrap {
   private resources: BackendResources | null = null;
   private directories: AgentWorkspaceDirectories | null = null; // 关闭时等待后台工作区回收收尾。
   private services: BackendServices<AgentService> | null = null;
+  private schedule?: AgentSchedule;
+  private subagents: AgentSubagentManager | undefined;
   private event_stream: ApiStreamHub | null = null;
   private execution: AgentExecutionRuntime | null = null; // Agent 停止后统一释放共享执行资源。
   private package_sources: AgentPackageSources | null = null; // 跨工程切换保留，应用关闭时释放。
@@ -171,9 +177,71 @@ export class GuiBackendBootstrap {
       this.package_sources = package_sources;
       const protectedChatIds = new Set<string>();
       const agent_resources = load_agent_resources(resources.paths);
+      const subagents = new AgentSubagentManager({
+        services,
+        createSubagent: (mainProject, meta) => {
+          const subagentGate = new ProjectOperationGate();
+          const subagentStore = create_memory_agent_store();
+          return AgentService.open({
+            subagent: meta,
+            memoryFile: resources.paths.get_user_data_path("MEMORY.md"),
+            projectId: mainProject.id,
+            projectPath: mainProject.path,
+            database: { open_agent_store: () => subagentStore },
+            auth: services.modelAuth,
+            acp: services.acp,
+            skills,
+            catalog: services.modelCatalog,
+            providers: services.modelProviders,
+            images,
+            batchTranslation: mainProject.batchTranslation,
+            batchRequests: mainProject.batchRequests,
+            resources: agent_resources,
+            settings: resources.settings,
+            userAgent: resources.metadata.build_linguagacha_user_agent(),
+            runtimeGate: subagentGate,
+            directories,
+            protectedChatIds,
+            workspace: new AgentWorkspaceService({
+              images,
+              paths: resources.paths,
+              projectPath: mainProject.path,
+              cache: mainProject.cache,
+              proofreading: mainProject.proofreading.query,
+              database: resources.database,
+              knowledge: mainProject.knowledge,
+              runtimeGate: subagentGate,
+              writeStore: mainProject.writes,
+              files: mainProject.content,
+              generation: mainProject.generation,
+              logManager: mainProject.log,
+              run: runner.run.bind(runner),
+              packageSources: package_sources,
+              imageTextHost: this.options.imageTextHost,
+              pdfHost: this.options.pdfHost,
+              openDirectory: this.options.openDirectory,
+              pickSavePath: this.options.pickSavePath,
+            }),
+            logManager: mainProject.log,
+            publish: () => {},
+          });
+        },
+      });
+      this.subagents = subagents;
+      const schedule = new AgentSchedule(
+        services,
+        (payload) => event_stream.publish(AGENT_SCHEDULE_EVENT_TOPIC, payload),
+        subagents,
+      );
+      this.schedule = schedule;
       await skills.refresh();
-      services.openAgent = (project) =>
-        AgentService.open({
+      services.openAgent = (project) => {
+        const fixedWorkspaceId = services.is_main_project(project) ? "main" : undefined;
+        return AgentService.open({
+          schedule,
+          subagentManager: subagents,
+          fixedWorkspaceId,
+          memoryFile: resources.paths.get_user_data_path("MEMORY.md"),
           projectId: project.id,
           projectPath: project.path,
           database: resources.database,
@@ -194,6 +262,7 @@ export class GuiBackendBootstrap {
           workspace: new AgentWorkspaceService({
             images,
             paths: resources.paths,
+            fixedWorkspaceId,
             projectPath: project.path,
             cache: project.cache,
             proofreading: project.proofreading.query,
@@ -214,10 +283,12 @@ export class GuiBackendBootstrap {
           logManager: project.log,
           publish: (topic, payload) => event_stream.publish(topic, payload),
         });
+      };
       resources.settings.set_stream_publisher(event_stream);
       const gateway = new ApiGatewayServer({
         backendServices: services,
         skillsService: skills,
+        schedule,
         personalityService: new AgentPersonalityService(
           resources.paths,
           resources.settings,
@@ -228,6 +299,11 @@ export class GuiBackendBootstrap {
       this.gateway = gateway;
       const gateway_result = await gateway.start();
       this.state = "ready";
+      // 启动即打开唯一默认主会话，桌面端、Telegram 与后台 Subagent 共用同一会话。
+      await services.ensure_main_project().catch((error: unknown) => {
+        resources.logManager.warning("初始化默认主会话失败。", { source: "bootstrap", error });
+      });
+      schedule.start();
       services.start_model_catalog_check();
       return {
         apiBaseUrl: gateway_result.baseUrl,
@@ -284,6 +360,10 @@ export class GuiBackendBootstrap {
   private async dispose_runtime(failures: unknown[]): Promise<void> {
     if (this.state === "stopped" && this.resources === null) return;
     this.state = "stopping";
+    this.schedule?.stop();
+    const subagents = this.subagents;
+    this.subagents = undefined;
+    await collect_failure(failures, async () => await subagents?.dispose());
     for (const project of this.services?.projects.values() ?? []) project.agent?.cancel_uploads();
     this.images?.clear();
     this.images = null;

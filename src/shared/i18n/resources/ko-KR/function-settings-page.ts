@@ -2,6 +2,46 @@ import type { zh_cn_function_settings_page } from "../zh-CN/function-settings-pa
 import type { LocaleMessageSchema } from "../../types";
 export const ko_kr_function_settings_page = {
   title: "기능 설정",
+  agent: {
+    memory: "메모리",
+    schedules: "예약 작업",
+    refresh: "새로 고침",
+    memoryHint: "이 기기의 모든 프로젝트에서 공유하며 자동 저장됩니다. 모델에 전송되므로 민감한 정보는 적지 마세요.",
+    limit: "저장하기 전에 내용을 줄여 주세요.",
+    scheduleHint: "현지 시간 기준입니다. 앱을 켜 두세요.",
+    needProject: "먼저 프로젝트를 열거나 저장하세요.",
+    empty: "예약 작업 없음",
+    running: "실행 중",
+    done: "완료",
+    paused: "일시 중지됨",
+    enabled: "활성화됨",
+    daily: "매일",
+    everyMinutes: "간격(분)",
+    at: "지정 시간",
+    afterMinutes: "지연(분)",
+    interval: "{N}분마다",
+    next: "다음 실행",
+    problem: "지난 작업 미완료",
+    resume: "재개",
+    pause: "일시 중지",
+    activate: "저장 및 활성화",
+    project: "프로젝트",
+    prompt: "작업 내용",
+    remove: "이 예약 작업을 삭제할까요?",
+  },
+  telegram: {
+    token: "Bot Token",
+    title: "Telegram 원격 제어",
+    off: "사용 안 함",
+    connecting: "연결 중",
+    connected: "연결됨",
+    error: "연결 실패. 토큰, 사용자 ID, 프록시 및 시스템 키링을 확인하세요.",
+    connect: "확인 후 사용",
+    test: "토큰 확인",
+    disable: "사용 중지",
+    hint: "@BotFather로 전용 봇을 만들고 본인의 숫자 사용자 ID만 입력하세요. 이 계정은 로컬 Agent를 제어하고 도구를 실행하며 작업 파일을 읽을 수 있습니다. 사용을 중지하면 저장된 토큰이 삭제됩니다.",
+    user: "Telegram 사용자 ID",
+  },
   fields: {
     preceding_lines_threshold: {
       title: "참고할 앞선 문맥의 항목 수",
@@ -39,6 +79,10 @@ export const ko_kr_function_settings_page = {
     output_folder_open_on_finish: {
       title: "내보내기 완료 후 출력 폴더 열기",
       description: "번역 결과물을 성공적으로 내보낸 후 출력 폴더를 자동으로 엽니다",
+    },
+    sound_enable: {
+      title: "앱 효과음",
+      description: "앱 전체의 알림 효과음을 켜거나 끕니다. 기본적으로 사용합니다.",
     },
     prompt_enhancement_enable: {
       title: "일괄 번역 지시 강화",

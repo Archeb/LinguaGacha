@@ -7,6 +7,17 @@ export const AGENT_DOCUMENT_MAX_BYTES = 2 * 1024 * 1024;
 
 /** AgentService 与 renderer 共享的唯一 SSE topic。 */
 export const AGENT_CHAT_EVENT_TOPIC = "agent.chat_event";
+export const AGENT_SCHEDULE_EVENT_TOPIC = "agent.schedule";
+export type AgentScheduleEvent = Readonly<{
+  projectId: string;
+  chatId: string;
+  name: string;
+  status: string;
+  telegram: boolean;
+  messages?: readonly string[];
+  question?: AgentPendingQuestion;
+  roundId?: string;
+}>;
 
 /** 一次工作区链接激活的完成结果。取消是正常交互。 */
 export type AgentWorkspaceLinkResult = Readonly<{ status: "saved" | "opened" | "cancelled" }>;

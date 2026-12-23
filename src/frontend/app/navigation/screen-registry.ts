@@ -5,6 +5,8 @@ import type { ScreenRegistry } from "@frontend/app/navigation/types";
 
 import { SkillsPage } from "@frontend/pages/skills-page/page";
 import { ProjectKnowledgeEditor } from "@frontend/pages/project-knowledge-page/page";
+import {MemoryPage} from "@frontend/pages/memory-page/page";
+import {SchedulesPage} from "@frontend/pages/schedules-page/page";
 import { FunctionSettingsPage } from "@frontend/pages/function-settings-page/page";
 import { CustomPromptPage } from "@frontend/pages/custom-prompt-page/page";
 import { GameFontPage } from "@frontend/pages/game-font-page/page";
@@ -29,6 +31,8 @@ function PostTranslationReplacementScreen(): ReturnType<typeof createElement> {
 
 // 导航 route 到页面组件与标题 key 的唯一映射。
 export const SCREEN_REGISTRY: ScreenRegistry = {
+  memory:{component:MemoryPage,title_key:"function_settings_page.agent.memory"},
+  schedules:{component:SchedulesPage,title_key:"function_settings_page.agent.schedules"},
   skills: { component: SkillsPage, title_key: "app.workspace.skills" },
   "project-knowledge": { component: ProjectKnowledgeEditor, title_key: "knowledge_page.knowledge" },
   model: {

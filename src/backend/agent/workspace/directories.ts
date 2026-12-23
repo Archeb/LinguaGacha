@@ -44,6 +44,16 @@ export class AgentWorkspaceDirectories {
     }
   }
 
+  /** 确保固定工作区目录存在并登记归属，不因目录已存在而切换随机身份。 */
+  public async ensure(id: string, projectPath: string): Promise<string> {
+    const dir = this.path(id);
+    await this.fs.make_dir_async(dir);
+    const marker = path.join(dir, PROJECT_PATH_MARKER);
+    const owner = this.fs.exists(marker) ? this.fs.read_text_file(marker) : undefined;
+    if (owner !== projectPath) await this.fs.write_file(marker, projectPath);
+    return id;
+  }
+
   /** 工程副本先获得新的材料目录，登记由工程事务提交。 */
   public async claim(id: string, projectPath: string, inUse: boolean): Promise<string> {
     const source = this.path(id);

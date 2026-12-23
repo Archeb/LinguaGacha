@@ -53,6 +53,7 @@ import type {
   AgentEntry,
   AgentInputCommandKind,
   AgentMessageInput,
+  AgentPendingQuestion,
   AgentUsageSnapshot,
   AgentEntryStatus,
 } from "../../shared/agent";
@@ -241,6 +242,7 @@ function wrap_agent_tool(chat: AgentChat, tool: ToolRegistration): ToolRegistrat
 
 /** 一个轮次的取消与恢复共用执行身份，连续轮次借用同一个运行租约。 */
 export type AgentExecution = {
+  onScheduledQuestion?: (question: AgentPendingQuestion, roundId: string) => void;
   readonly controller: AbortController;
   readonly lease: RuntimeLease;
   stop_reason: AgentStopReason | null; // 执行拥有者在取消前固定来源，迟到收尾沿用该执行

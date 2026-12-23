@@ -1,4 +1,5 @@
 export const zh_cn_project = {
+  main: { name: "主会话" },
   temporary: { name: "未命名" },
   language: {
     short: {

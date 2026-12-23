@@ -1658,6 +1658,7 @@ describe("AgentService", () => {
       directories: {
         create: async (preferred_id) => preferred_id ?? "chat",
         claim: async (id) => id,
+        ensure: async (id) => id,
         remove: async () => undefined,
         schedule_prune: () => undefined,
       },

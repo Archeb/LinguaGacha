@@ -5,6 +5,18 @@ const ATTENTION_SOUND_URL = new URL("sounds/attention.ogg", document.baseURI).hr
 
 let audio_instance: HTMLAudioElement | null = null; // 当前 renderer 复用的播放器
 let active_audio: HTMLAudioElement | null = null; // 覆盖启动到结束，实例身份隔离媒体失败后的迟到拒绝
+let sound_enabled = true; // 由全局设置同步的全应用音效开关
+
+/** 同步全应用音效开关；关闭时立即静音正在播放的提示音。 */
+export function set_app_sound_enabled(enabled: boolean): void {
+  sound_enabled = enabled;
+  if (!enabled && active_audio !== null) {
+    const audio = active_audio;
+    active_audio = null;
+    audio.pause();
+    audio.currentTime = 0;
+  }
+}
 
 /**
  * 请求宿主判定窗口焦点并按结果播放提示音；IPC 或播放异常只记诊断，不打断业务流程。
@@ -23,7 +35,7 @@ export async function request_user_attention(
     return;
   }
 
-  if (!accepted || active_audio !== null) {
+  if (!accepted || !sound_enabled || active_audio !== null) {
     return;
   }
 

@@ -25,7 +25,13 @@ export function OpenProjectAttention(): JSX.Element {
       {open_projects.map(({ snapshot, agentChat }) => (
         <AgentChatStoreContext key={snapshot.projectId} value={agentChat}>
           <AgentAttention
-            project_name={snapshot.temporary ? t("project.temporary.name") : snapshot.name}
+            project_name={
+              snapshot.main
+                ? t("project.main.name")
+                : snapshot.temporary
+                  ? t("project.temporary.name")
+                  : snapshot.name
+            }
           />
         </AgentChatStoreContext>
       ))}

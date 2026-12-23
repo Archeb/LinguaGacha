@@ -39,6 +39,11 @@ vi.mock("node:worker_threads", () => ({ Worker: worker_threads_mock.FakeWorker }
 const READY: BackendRuntimeReady = {
   apiBaseUrl: "http://127.0.0.1:4567",
   berserkerUpdateRootDir: "E:/userdata/berserker",
+  telegram: {
+    settings: "E:/userdata/telegram.json",
+    projects: "E:/userdata/projects/telegram",
+    workspace: "E:/userdata/workspace",
+  },
   appVersion: "1.2.3",
 };
 

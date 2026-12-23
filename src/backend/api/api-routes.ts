@@ -1,3 +1,5 @@
+import type { AgentSchedule } from "../agent/agent-schedule";
+import { memory_document } from "../agent/tools/memory";
 import type { AgentService } from "../agent/agent-service";
 import type { AgentPersonalityService } from "../agent/agent-personality-service";
 import type { AgentSkillsApi } from "../agent/agent-skills-service";
@@ -19,6 +21,7 @@ export interface ApiRouteContext {
   app: Hono;
   services: BackendServices<AgentService>;
   skills: AgentSkillsApi;
+  schedule: Pick<AgentSchedule, "desktop">;
   personality: Pick<AgentPersonalityService, "read" | "save">;
   postJson: ApiPostJsonRoute;
   request: ApiRequestRoute;
@@ -51,6 +54,14 @@ export function register_api_routes(context: ApiRouteContext): void {
     return agent;
   };
 
+  const memoryFile = services.app.paths.get_user_data_path("MEMORY.md");
+  context.postJson("/api/agent/memory/read", () => memory_document(memoryFile));
+  context.postJson("/api/agent/memory/save", ({ version, text }) => {
+    if (typeof version !== "string" || typeof text !== "string")
+      throw new AppError("request.validation_failed");
+    return memory_document(memoryFile, version, text);
+  });
+  context.postJson("/api/agent/schedule", (body) => context.schedule.desktop(body));
   context.postJson("/api/agent/personality/read", () => context.personality.read());
   context.postJson("/api/agent/personality/save", (body) => context.personality.save(body));
   context.postJson("/api/agent/skills", () => context.skills.read_reference_skills());
@@ -95,6 +106,7 @@ export function register_api_routes(context: ApiRouteContext): void {
     lifecycle.get_default_project_name(body),
   );
   context.postJson("/api/session/project/open", (body) => services.open_project(body));
+  context.postJson("/api/session/project/main", (body) => services.ensure_main_project(body));
   context.postJson("/api/session/project/create", (body) => services.create_project(body));
   context.postJson("/api/session/project/create-temporary", (body) =>
     services.create_temporary_project(body),

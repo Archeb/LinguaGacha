@@ -88,10 +88,15 @@ describe("useFunctionSettingsState", () => {
 
     vi.mocked(api_fetch)
       .mockResolvedValueOnce({ settings: snap({ prompt_enhancement_enable: false }) } as never)
+      .mockResolvedValueOnce({ settings: snap({ sound_enable: false }) } as never)
       .mockResolvedValueOnce({ settings: snap({ request_timeout: 600 }) } as never)
       .mockResolvedValueOnce({ settings: snap({ preceding_lines_threshold: 3 }) } as never);
+    expect(state!.snapshot.sound_enable).toBe(true);
     await act(async () => {
       await state!.update_boolean_setting("prompt_enhancement_enable", false);
+    });
+    await act(async () => {
+      await state!.update_boolean_setting("sound_enable", false);
     });
     await act(async () => {
       await state!.update_request_timeout(600);
@@ -126,6 +131,7 @@ describe("useFunctionSettingsState", () => {
     );
     expect(vi.mocked(api_fetch).mock.calls).toEqual([
       ["/api/settings/update", { prompt_enhancement_enable: false }],
+      ["/api/settings/update", { sound_enable: false }],
       ["/api/settings/update", { request_timeout: 600 }],
       ["/api/settings/update", { preceding_lines_threshold: 3 }],
       ["/api/settings/update", { following_lines_threshold: 4 }],

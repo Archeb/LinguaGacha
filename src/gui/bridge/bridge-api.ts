@@ -2,6 +2,8 @@ import type { AppLanguage, Locale } from "../../domain/app-language";
 import type { RendererDiagnosticsContext } from "../../shared/error";
 import type {
   DesktopAttentionNotification,
+  TelegramSettingsRequest,
+  TelegramStatus,
   DesktopBackendApiInfo,
   DesktopPathPickResult,
   DesktopShellInfo,
@@ -26,6 +28,8 @@ export interface DesktopBridgeApi {
   setTitleBarTheme: (theme_mode: ResolvedThemeMode) => void; // 标题栏主题同步只暴露明暗两态，main 负责转换成原生 overlay 配色
   setAppLocale: (locale: Locale) => void; // 用主窗口已加载的语言更新原生菜单
   minimizeToTray: () => Promise<void>;
+  telegram: (request: TelegramSettingsRequest) => Promise<TelegramStatus>;
+  onTelegramProject: (callback: (receipt: unknown, previousId?: string) => void) => () => void;
   requestUserAttention: (notification?: DesktopAttentionNotification) => Promise<boolean>; // 宿主选择闪烁或静音通知，返回值决定前端是否播放提示音
   quitApp: () => Promise<void>; // 应用退出必须回到 main 统一收尾 Backend 生命周期
   openLogWindow: () => Promise<void>; // 日志窗口单例由 main 持有，renderer 只发起显隐请求

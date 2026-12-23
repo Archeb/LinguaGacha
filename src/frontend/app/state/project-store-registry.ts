@@ -50,6 +50,7 @@ function read_open_project_snapshot(payload: JsonRecord): OpenProjectSnapshot | 
   return {
     projectId: project.projectId,
     path: project.path,
+    main: project.main === true,
     temporary: project.temporary === true,
     name: typeof project.name === "string" ? project.name : project.path,
     loaded: true,

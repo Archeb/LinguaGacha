@@ -7,12 +7,17 @@ import { Database } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { read_json_record } from "../../domain/json";
+import { TelegramAgent } from "../../gui/telegram/telegram-agent";
+import { read_input, TelegramApi, type Button } from "../../gui/telegram/telegram-api";
 import { NativeFs } from "../../native/native-fs";
 import type { AgentSkillSnapshot } from "../../shared/agent";
 import { font_fixture } from "../../test/font-fixture";
 import { create_godot_fixture, godot_pack_fixture } from "../../test/godot-fixture";
 import { encrypted_media, MEDIA_KEY, png_fixture } from "../../test/media-fixture";
 import type { AgentService } from "../agent/agent-service";
+import { AgentSchedule } from "../agent/agent-schedule";
+import { create_memory_tool } from "../agent/tools/memory";
+import { agent_tool_call } from "../../test/agent-tool-fixture";
 import { ApiGatewayServer } from "../api/api-gateway-server";
 import {
   AppPathService,
@@ -32,6 +37,320 @@ describe("GuiBackendBootstrap 集成", () => {
     check_catalog = vi.spyOn(PiModelCatalog.prototype, "check").mockResolvedValue(undefined);
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it("侧栏和 Agent 共用记忆与任务，旧版本不能覆盖并发修改",async()=>{
+    await with_bootstrap(async({ok_post,post,services,temp_dir})=>{
+      const {version}=await ok_post("/api/agent/memory/read",{});
+      await ok_post("/api/agent/memory/save",{version,text:"保留标点"});
+      const tool=create_memory_tool(services.app.paths.get_user_data_path("MEMORY.md"));
+      expect((await tool.execute({},...agent_tool_call("read"))).details).toMatchObject({text:"保留标点"});
+      expect(await post("/api/agent/memory/save",{version,text:"过期"})).toMatchObject({ok:false,error:{code:"data.revision_conflict"}});
+      const {project}=await ok_post("/api/session/project/create",{path:path.join(temp_dir,"任务.lg"),source_paths:[]});
+      const route="/api/agent/schedule";
+      const {jobs:[job]}=await ok_post(route,{action:"create",projectId:project.projectId,prompt:"整理进度",daily:"08:00"});
+      expect(job).toMatchObject({projectName:"任务.lg",paused:false});
+      await ok_post("/api/session/project/close",{projectId:project.projectId});
+      const {agent_snapshot}=await ok_post("/api/session/project/open",{path:project.path});
+      expect(agent_snapshot.chatId).toBe(job.chatId);
+      const {jobs:[paused]}=await ok_post(route,{action:"pause",id:job.id,expected:job});
+      expect(paused.paused).toBe(true);
+      expect(await post(route,{action:"delete",id:job.id,expected:job})).toMatchObject({ok:false,error:{code:"data.revision_conflict"}});
+      expect(await ok_post(route,{action:"delete",id:job.id,expected:paused})).toMatchObject({jobs:[]});
+    });
+  });
+
+  it("Telegram 保留工程历史，调度恢复只补跑一次并注入更新后的长期记忆", async () => {
+    const started = vi.spyOn(AgentSchedule.prototype, "start");
+    await with_bootstrap(async ({ apiBaseUrl, temp_dir, services }) => {
+      const controller = new AbortController();
+      const messages: {
+        text?: string;
+        rich_message?: { markdown?: string };
+        reply_markup: { inline_keyboard: Button[][] };
+      }[] = [];
+      const documents: string[] = [];
+      const api = new TelegramApi(
+        async (url, init) => {
+          if (typeof url === "string" && url.endsWith("/sendChatAction"))
+            return Response.json({ ok: true, result: true });
+          if (typeof url === "string" && url.endsWith("/getFile"))
+            return Response.json({
+              ok: true,
+              result: { file_path: "documents/file.txt", file_size: 5 },
+            });
+          if (typeof url === "string" && url.endsWith("/documents/file.txt"))
+            return new Response("hello");
+          if (init?.body instanceof FormData) {
+            const file = init.body.get("document");
+            if (file instanceof Blob) documents.push(await file.text());
+            return Response.json({ ok: true, result: {} });
+          }
+          if (typeof init?.body !== "string") throw new Error("Expected JSON");
+          messages.push(JSON.parse(init.body));
+          return Response.json({ ok: true, result: { message_id: messages.length } });
+        },
+        "test",
+        123,
+        controller.signal,
+      );
+      const paths = services.app.paths;
+      const projects = paths.get_user_data_path("projects", "telegram");
+      const changed = vi.fn();
+      const agent = new TelegramAgent(
+        {
+          apiBaseUrl,
+          appVersion: "1",
+          berserkerUpdateRootDir: temp_dir,
+          telegram: { settings: "", projects, workspace: paths.get_agent_workspace_root_dir() },
+        },
+        api,
+        changed,
+      );
+      let id = 0;
+      const send = (text: string, callback = false) =>
+        agent.receive({ id: ++id, message: id, text, ...(callback ? { callback: "tap" } : {}) });
+      const button = (label: string) =>
+        messages
+          .findLast((m) => m.reply_markup.inline_keyboard.flat().some((b) => b.text === label))!
+          .reply_markup.inline_keyboard.flat()
+          .find((b) => b.text === label)!.callback_data;
+      let requests = 0;
+      const prompts: string[] = [];
+      await using server = http.createServer(async (req, res) => {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) body += chunk;
+        prompts.push(body);
+        const ask = [1, 5, 6].includes(++requests);
+        const question = {
+          prompt: "选择范围" + requests,
+          options: [{ id: "all", label: requests === 1 ? "全部" : "定时选项" + requests }],
+        };
+        const delta = ask
+          ? {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "q" + requests,
+                  type: "function",
+                  function: { name: "ask_user", arguments: JSON.stringify(question) },
+                },
+              ],
+            }
+          : {
+              content:
+                requests === 7
+                  ? "定时结果 [交付](work/done.txt) [重复](work/done.txt) [其他](uploads/input.txt)"
+                  : "翻译完成",
+            };
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          "data: " +
+            JSON.stringify({
+              choices: [{ index: 0, delta, finish_reason: ask ? "tool_calls" : "stop" }],
+            }) +
+            "\n\ndata: [DONE]\n\n",
+        );
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test port");
+      services.app.settings.save_setting({
+        providers: [
+          {
+            id: "p1",
+            provider: "custom",
+            name: "Local",
+            protocol: "openai-completions",
+            api_url: "http://127.0.0.1:" + address.port + "/v1",
+            api_key: "test",
+            models: [
+              { id: "m1", model_id: "first" },
+              { id: "m2", model_id: "second" },
+            ],
+          },
+        ],
+        model_selection: { agent: "m1" },
+      });
+      try {
+        const message = {
+          message_id: 1,
+          from: { id: 123, is_bot: false },
+          chat: { type: "private", id: 123 },
+          text: "/new",
+        };
+        expect(read_input({ update_id: 1, message }, 123)?.text).toBe("/new");
+        expect(
+          read_input(
+            { update_id: 1, message: { ...message, chat: { type: "group", id: 123 } } },
+            123,
+          ),
+        ).toBeNull();
+        expect(
+          read_input(
+            {
+              update_id: 1,
+              callback_query: { message, from: { id: 999, is_bot: false }, id: "1", data: "stop" },
+            },
+            123,
+          ),
+        ).toBeNull();
+        await expect(send("/new ../bad")).rejects.toThrow();
+        await send("/new first");
+        await send("/language");
+        await send(button("译文语言"), true);
+        await send(button("EN"), true);
+        await send("/title renamed");
+        const first = services.projects.find(path.join(projects, "renamed.lg"))!;
+        expect(first.cache.settings.readBlock().target_language).toBe("EN");
+        const chat = first.agent!.get_snapshot().chatId;
+        const old = button("模型");
+        await agent.receive({
+          id: ++id,
+          message: id,
+          text: "测试消息",
+          file: { id: "doc", name: "input.txt" },
+        });
+        expect(first.agent!.get_snapshot().entries[0]).toMatchObject({
+          text: expect.stringContaining("@upload_file("),
+        });
+        await vi.waitFor(() => expect(button("全部")).toBeTruthy(), { timeout: 6000 });
+        const scheduler = started.mock.instances[0] as AgentSchedule;
+        const schedule = scheduler.tool(first.path, chat);
+        await schedule.execute(
+          { action: "create", prompt: "检查进度", everyMinutes: 30 },
+          ...agent_tool_call("create"),
+        );
+        const later = Date.now() + 2 * 60 * 60_000;
+        await scheduler.tick(later);
+        expect(requests).toBe(1);
+        await expect(send("/reset")).rejects.toThrow();
+        await send(button("全部"), true);
+        await vi.waitFor(
+          () => expect(messages.some((m) => m.rich_message?.markdown === "翻译完成")).toBe(true),
+          { timeout: 6000 },
+        );
+        await send("/model");
+        for (const label of ["主控 · first", "Local", "Local / second", "确认修改当前对话"])
+          await send(button(label), true);
+        expect(first.agent!.get_snapshot().model?.id).toBe("m2");
+        expect(services.model.get_selection_snapshot().model_selection.agent).toBe("m1");
+        const memory = create_memory_tool(paths.get_user_data_path("MEMORY.md"));
+        const { details } = await memory.execute({}, ...agent_tool_call("read"));
+        const version = read_json_record(details).version;
+        if (typeof version !== "string") throw new Error("Missing memory version");
+        await memory.execute({ version, text: "长期偏好示例" }, ...agent_tool_call("write"));
+        await expect(
+          memory.execute({ version, text: "过期覆盖" }, ...agent_tool_call("stale")),
+        ).rejects.toThrow();
+        scheduler.stop();
+        const restored = new AgentSchedule(services, vi.fn());
+        restored.start();
+        try {
+          await restored.tick(later);
+          await restored.tick(later);
+          expect(requests).toBe(3);
+          expect(prompts.at(-1)).toContain("长期偏好示例");
+          expect(prompts.at(-1)).toContain("检查进度");
+          const tool = restored.tool(path.join(projects, "other.lg"), "other-chat");
+          const list = async () =>
+            (await tool.execute({ action: "list" }, ...agent_tool_call("list"))).details;
+          const owner = { projectName: "renamed.lg", chatId: chat };
+          expect(await list()).toMatchObject({ jobs: [{ ...owner, last: "success" }] });
+          const { details: created } = await restored
+            .tool(first.path, chat)
+            .execute(
+              { action: "create", prompt: "早报", daily: "08:00" },
+              ...agent_tool_call("daily"),
+            );
+          const { id: jobId, next: nextTime } = read_json_record(created);
+          if (typeof jobId !== "string" || typeof nextTime !== "string")
+            throw new Error("Invalid schedule");
+          const next = new Date(nextTime);
+          expect([next.getHours(), next.getMinutes()]).toEqual([8, 0]);
+          await expect(
+            tool.execute(
+              { action: "create", daily: "28:00", prompt: "无效" },
+              ...agent_tool_call("invalid"),
+            ),
+          ).rejects.toThrow();
+          const updated = await tool.execute(
+            { action: "update", id: jobId, prompt: "晚报", daily: "21:00" },
+            ...agent_tool_call("update"),
+          );
+          expect(updated.details).toMatchObject({
+            ...owner,
+            id: jobId,
+            daily: "21:00",
+            prompt: "晚报",
+          });
+          for (const action of ["pause", "resume"]) {
+            const result = await tool.execute({ action, id: jobId }, ...agent_tool_call(action));
+            expect(result.details).toMatchObject({ ...owner, paused: action === "pause" });
+          }
+          await tool.execute({ action: "delete", id: jobId }, ...agent_tool_call("delete"));
+          expect(await list()).toMatchObject({ jobs: [{ last: "success" }] });
+        } finally {
+          restored.stop();
+        }
+        await send("/reset");
+        expect(fs.readdirSync(projects).filter((name) => name.endsWith(".lg"))).toHaveLength(2);
+        await expect(send(old, true)).rejects.toThrow();
+        await send("/resume");
+        await send(button("renamed"), true);
+        expect(changed).toHaveBeenLastCalledWith(
+          expect.objectContaining({ project: expect.objectContaining({ name: "renamed.lg" }) }),
+          undefined,
+        );
+        expect(first.agent!.get_snapshot().chatId).toBe(chat);
+        expect(first.agent!.get_snapshot().entries.length).toBeGreaterThan(1);
+        await send("/status");
+        expect(messages.at(-1)?.text).toContain("renamed.lg");
+        const work = path.join(paths.get_agent_workspace_root_dir(), chat, "work");
+        fs.mkdirSync(work, { recursive: true });
+        fs.writeFileSync(path.join(work, "done.txt"), "done");
+        await send("/get work/done.txt");
+        expect(documents).toEqual(["done"]);
+        await expect(send("/get work/../secret")).rejects.toThrow();
+        await services.close_project(first.id);
+        const reopened = new AgentSchedule(services, vi.fn());
+        reopened.start();
+        try {
+          await reopened.tick(later + 60 * 60_000);
+          expect(services.projects.find(first.path)?.agent?.get_snapshot().chatId).toBe(chat);
+          expect(requests).toBe(4);
+        } finally {
+          reopened.stop();
+        }
+        await send("/new second");
+        await schedule.execute(
+          { action: "create", prompt: "定时交付", afterMinutes: 1 },
+          ...agent_tool_call("delivery"),
+        );
+        scheduler.start();
+        const task = scheduler.tick(Date.now() + 2 * 60_000);
+        await vi.waitFor(() => expect(button("定时选项5")).toBeTruthy(), { timeout: 4000 });
+        await send(button("定时选项5"), true);
+        await vi.waitFor(() => expect(button("定时选项6")).toBeTruthy(), { timeout: 4000 });
+        const reply = messages.findLastIndex((m) => m.text?.includes("选择范围6")) + 1;
+        await agent.receive({ id: ++id, message: id, text: "自定义范围", reply });
+        await task;
+        expect(prompts.at(-1)).toContain("自定义范围");
+        await vi.waitFor(() => expect(documents).toEqual(["done", "done"]));
+        expect(messages.filter((m) => m.rich_message?.markdown?.includes("定时结果"))).toHaveLength(
+          1,
+        );
+        await send("/title");
+        expect(messages.at(-1)?.text).toBe("second.lg");
+        await send(button("切换到此对话"), true);
+        await send("/title");
+        expect(messages.at(-1)?.text).toBe("renamed.lg");
+      } finally {
+        controller.abort();
+        await agent.close();
+      }
+    });
+  }, 15000);
 
   it("工程设置隔离、高版本确认重开及打开/关闭态改名保留对话材料与最近记录", async () => {
     await with_bootstrap(async ({ temp_dir, apiBaseUrl, services, post, ok_post, get_json }) => {

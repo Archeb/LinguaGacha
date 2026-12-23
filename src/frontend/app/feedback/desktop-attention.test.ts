@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   capture_renderer_error: vi.fn(),
   request_user_attention: vi.fn<() => Promise<boolean>>(),
   play: vi.fn<() => Promise<void>>(),
+  pause: vi.fn<() => void>(),
 }));
 
 vi.mock("@frontend/app/diagnostics/renderer-error-reporter", () => ({
@@ -15,6 +16,7 @@ class FakeAudio extends EventTarget {
   public currentTime = 0;
   public error: MediaError | null = null;
   public readonly play = mocks.play;
+  public readonly pause = mocks.pause;
   public constructor() {
     super();
     FakeAudio.instances.push(this);
@@ -29,6 +31,7 @@ describe("desktop-attention", () => {
     mocks.capture_renderer_error.mockReset();
     mocks.request_user_attention.mockReset();
     mocks.play.mockReset().mockResolvedValue(undefined);
+    mocks.pause.mockReset();
     FakeAudio.instances = [];
     vi.stubGlobal("Audio", FakeAudio);
     vi.stubGlobal("desktopApp", { requestUserAttention: mocks.request_user_attention });
@@ -103,5 +106,33 @@ describe("desktop-attention", () => {
     expect(mocks.capture_renderer_error).toHaveBeenCalledTimes(3);
     await request_user_attention();
     expect(mocks.play).toHaveBeenCalledTimes(4);
+  });
+
+  it("关闭全应用音效后仅静音不阻断宿主提醒，且立即停止正在播放的音频", async () => {
+    const { request_user_attention, set_app_sound_enabled } = await import("./desktop-attention");
+    mocks.request_user_attention.mockResolvedValue(true);
+
+    set_app_sound_enabled(false);
+    await request_user_attention({ title: "Story", body: "Done" });
+    expect(mocks.request_user_attention).toHaveBeenCalledTimes(1);
+    expect(FakeAudio.instances).toHaveLength(0);
+
+    // 重新开启后恢复播放，播放中途关闭立即暂停并重置进度。
+    set_app_sound_enabled(true);
+    await request_user_attention();
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(mocks.play).toHaveBeenCalledTimes(1);
+    FakeAudio.instances[0]!.currentTime = 0.5;
+
+    set_app_sound_enabled(false);
+    expect(mocks.pause).toHaveBeenCalledTimes(1);
+    expect(FakeAudio.instances[0]!.currentTime).toBe(0);
+
+    // 关闭后再触发仍不播放，再次开启可复用实例恢复播放。
+    await request_user_attention();
+    expect(mocks.play).toHaveBeenCalledTimes(1);
+    set_app_sound_enabled(true);
+    await request_user_attention();
+    expect(mocks.play).toHaveBeenCalledTimes(2);
   });
 });

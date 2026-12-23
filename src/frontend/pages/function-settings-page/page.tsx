@@ -8,6 +8,7 @@ import {
   is_translation_save_mode,
 } from "@domain/setting";
 import { SaveLocationRow } from "./save-location-row";
+import { TelegramSetting } from "./telegram-setting";
 import { NumberSettingRow } from "./number-setting-row";
 
 import { useI18n } from "@frontend/app/locale/locale-context";
@@ -132,7 +133,9 @@ export function FunctionSettingsPage(): JSX.Element {
         />
 
         {render_boolean_setting("output_folder_open_on_finish")}
+        {render_boolean_setting("sound_enable")}
         {render_boolean_setting("prompt_enhancement_enable")}
+        <TelegramSetting />
       </section>
     </div>
   );

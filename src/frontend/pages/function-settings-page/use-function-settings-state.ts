@@ -23,6 +23,7 @@ const FUNCTION_SETTINGS_PENDING_FIELDS = [
   "project_save_mode",
   "translation_save_mode",
   "output_folder_open_on_finish",
+  "sound_enable",
   "request_timeout",
 ] as const;
 

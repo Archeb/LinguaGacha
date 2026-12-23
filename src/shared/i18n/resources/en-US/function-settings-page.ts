@@ -3,6 +3,46 @@ import type { LocaleMessageSchema } from "../../types";
 
 export const en_us_function_settings_page = {
   title: "Function settings",
+  agent: {
+    memory: "Memory",
+    schedules: "Scheduled tasks",
+    refresh: "Refresh",
+    memoryHint: "Shared across projects on this device and saved automatically. Sent to the model with requests. Do not store secrets.",
+    limit: "Shorten the memory before saving.",
+    scheduleHint: "Uses local time. Keep the app running.",
+    needProject: "Open or save a project before adding a task.",
+    empty: "No scheduled tasks",
+    running: "Running",
+    done: "Completed",
+    paused: "Paused",
+    enabled: "Enabled",
+    daily: "Daily",
+    everyMinutes: "Every (min)",
+    at: "Once",
+    afterMinutes: "Delay (min)",
+    interval: "Every {N} min",
+    next: "Next run",
+    problem: "Last run incomplete",
+    resume: "Resume",
+    pause: "Pause",
+    activate: "Save and enable",
+    project: "Project",
+    prompt: "Task instructions",
+    remove: "Delete this scheduled task?",
+  },
+  telegram: {
+    token: "Bot Token",
+    title: "Telegram remote control",
+    off: "Off",
+    connecting: "Connecting",
+    connected: "Connected",
+    error: "Connection failed. Check the token, user ID, proxy and system keyring.",
+    connect: "Verify and enable",
+    test: "Test token",
+    disable: "Disable",
+    hint: "Create a dedicated bot with @BotFather. Enter only your own numeric user ID. This account can control the local Agent, run tools and read work files. Disabling removes the saved token.",
+    user: "Telegram user ID",
+  },
   fields: {
     preceding_lines_threshold: {
       title: "Preceding context entries",
@@ -41,6 +81,10 @@ export const en_us_function_settings_page = {
       title: "Open the output folder after export",
       description:
         "Automatically open the output folder after translations are successfully exported",
+    },
+    sound_enable: {
+      title: "Application sound effects",
+      description: "Enable or mute notification sounds across the entire app. Enabled by default.",
     },
     prompt_enhancement_enable: {
       title: "Batch translation instruction enhancement",

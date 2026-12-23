@@ -270,6 +270,7 @@ describe("ApiGatewayServer", () => {
       backendServices: backend_services,
       personalityService: { read: vi.fn(), save: vi.fn() },
       skillsService,
+      schedule:{desktop:vi.fn()},
       eventStream: new ApiStreamHub(),
     });
     cleanups.push(

@@ -9,3 +9,10 @@ export function request_temporary_project(
 ): Promise<ProjectLoadPayload> {
   return api_fetch("/api/session/project/create-temporary", { languages });
 }
+
+/** 启动与空会话时统一连接到全应用唯一主会话工程。 */
+export function request_main_project(
+  languages: ProjectLanguageSettings = read_project_language_preference(),
+): Promise<ProjectLoadPayload> {
+  return api_fetch("/api/session/project/main", { languages });
+}

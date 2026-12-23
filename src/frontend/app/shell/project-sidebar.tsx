@@ -4,6 +4,7 @@ import {
   FileInput,
   FilePlus,
   FolderOpen,
+  Home,
   ListX,
   PackageOpen,
   Pencil,
@@ -70,8 +71,10 @@ export function ProjectSidebar({
   const { t } = useI18n();
   const { settings_snapshot, open_projects, active_project } = useDesktopState();
   const { projects } = useRuntimeSnapshot();
-  // 未命名工程固定置顶；其余工程按最近轮次排序，同序时沿用打开顺序。
+  // 主会话与未命名工程固定置顶；其余工程按最近轮次排序，同序时沿用打开顺序。
   const ordered_open_projects = open_projects.toSorted((left, right) => {
+    const main_order = Number(right.snapshot.main === true) - Number(left.snapshot.main === true);
+    if (main_order !== 0) return main_order;
     const temporary_order = Number(right.snapshot.temporary) - Number(left.snapshot.temporary);
     if (temporary_order !== 0) return temporary_order;
     return (
@@ -141,7 +144,11 @@ export function ProjectSidebar({
               <ProjectRow
                 key={path_key(project.snapshot.path)}
                 name={
-                  project.snapshot.temporary ? t("project.temporary.name") : project.snapshot.name
+                  project.snapshot.main
+                    ? t("project.main.name")
+                    : project.snapshot.temporary
+                      ? t("project.temporary.name")
+                      : project.snapshot.name
                 }
                 path={project.snapshot.path}
                 project={project}
@@ -201,6 +208,7 @@ function ProjectRow({
   const lifecycle = useProjectLifecycle();
   const [menu_open, set_menu_open] = useState(false);
   const projectId = project?.snapshot.projectId;
+  const is_main = project?.snapshot.main === true;
   const temporary = project?.snapshot.temporary === true;
   const disabled = busy || lifecycle.busy;
   // 临时工程会在运行任务前转正，状态位只需呈现未命名身份。
@@ -231,6 +239,8 @@ function ProjectRow({
             <svg className="project-status-mark--temporary" viewBox="0 0 10 10" aria-hidden="true">
               <circle cx="5" cy="5" r="3.75" />
             </svg>
+          ) : is_main && !busy ? (
+            <Home className="sidebar-row__icon" size={14} aria-hidden="true" />
           ) : project === undefined ? (
             <span className="status-mark" data-status="closed" aria-hidden="true" />
           ) : (
@@ -271,7 +281,7 @@ function ProjectRow({
               {t("project.close.action")}
             </AppDropdownMenuItem>
             <AppDropdownMenuItem
-              disabled={disabled || temporary}
+              disabled={disabled || temporary || is_main}
               onClick={() =>
                 projectId === undefined
                   ? lifecycle.remove_recent_project(path)
@@ -282,7 +292,7 @@ function ProjectRow({
               {t("app.workspace.remove_recent")}
             </AppDropdownMenuItem>
             <AppDropdownMenuItem
-              disabled={disabled}
+              disabled={disabled || is_main}
               onClick={() =>
                 lifecycle.request_rename(projectId === undefined ? { path } : { projectId }, name)
               }

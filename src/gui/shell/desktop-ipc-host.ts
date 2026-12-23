@@ -11,6 +11,7 @@ import {
   IPC_CHANNEL_PICK_PATH,
   IPC_CHANNEL_QUIT_APP,
   IPC_CHANNEL_MINIMIZE_TO_TRAY,
+  IPC_CHANNEL_TELEGRAM,
   IPC_CHANNEL_APP_LOCALE,
   IPC_CHANNEL_REQUEST_USER_ATTENTION,
   IPC_CHANNEL_RENDERER_DIAGNOSTICS,
@@ -43,6 +44,7 @@ import {
 import { create_text_resolver, type TextResolver } from "../../shared/i18n";
 
 export type DesktopIpcHandlerOptions = {
+  telegram: (request: unknown) => Promise<import("../bridge/bridge-types").TelegramStatus>;
   trayHost: Pick<DesktopTrayHost, "hide" | "isHidden" | "notify" | "setLocale"> | null;
   getMainWindow: () => BrowserWindow | null;
   getLogWindowHost: () => LogWindowHost | null;
@@ -62,6 +64,17 @@ export type DesktopIpcHandlerOptions = {
  * 注册 preload 暴露给 renderer 的桌面宿主能力
  */
 export function register_desktop_ipc_handlers(options: DesktopIpcHandlerOptions): void {
+  ipcMain.handle(IPC_CHANNEL_TELEGRAM, (event, request: unknown) => {
+    const win = options.getMainWindow();
+    if (
+      !win ||
+      win.isDestroyed() ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== win.webContents.mainFrame
+    )
+      throw new Error("Invalid Telegram settings sender");
+    return options.telegram(request);
+  });
   // renderer 主题变化通过 preload 转发到 main，再同步给原生标题栏 Overlay
   ipcMain.on(IPC_CHANNEL_TITLE_BAR_THEME, (event, theme_mode: ResolvedThemeMode) => {
     sync_title_bar_overlay(BrowserWindow.fromWebContents(event.sender), theme_mode);

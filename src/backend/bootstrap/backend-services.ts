@@ -68,6 +68,7 @@ import {
 } from "../../shared/runtime-activity";
 
 const BATCH_TASK_SNAPSHOT_EVENT_TOPIC = "batch_task.snapshot_changed";
+const MAIN_PROJECT_FILE_NAME = "main.lg";
 
 export interface BackendServicesOptions {
   proxyResolver: ProxyResolver;
@@ -140,6 +141,7 @@ export class BackendServices<Agent extends ProjectAgentLifecycle = ProjectAgentL
   private readonly work_unit_worker_pool: TranslationWorkerPool;
   private readonly llm_client: LLMClient;
   private runtime_revision = 0;
+  private mainProjectPromise: Promise<JsonRecord> | null = null;
 
   public readonly projects = new ProjectRegistry<OpenProject<Agent>>();
   public readonly globalGate = new GlobalOperationGate(
@@ -310,6 +312,53 @@ export class BackendServices<Agent extends ProjectAgentLifecycle = ProjectAgentL
     });
   }
 
+  /** 唯一默认主会话工程路径，桌面端、Telegram 与后台 subagent 共用同一会话。 */
+  public get_main_project_path(): string {
+    return this.app.paths.get_user_data_path("projects", MAIN_PROJECT_FILE_NAME);
+  }
+
+  /** 判断工程是否为全应用唯一默认主会话工程。 */
+  public is_main_project(project: Pick<OpenProject<Agent>, "path">): boolean {
+    return (
+      default_native_fs.to_identity_path(project.path) ===
+      default_native_fs.to_identity_path(this.get_main_project_path())
+    );
+  }
+
+  /** 查找已打开的主会话工程。 */
+  public find_main_project(): OpenProject<Agent> | undefined {
+    return this.projects.find(this.get_main_project_path());
+  }
+
+  /** 确保唯一主会话工程已打开；并发调用合并为同一次打开/创建。 */
+  public async ensure_main_project(body: JsonRecord = {}): Promise<JsonRecord> {
+    const main_path = this.get_main_project_path();
+    const existing = this.projects.find(main_path);
+    if (existing !== undefined) {
+      return this.project_session_receipt(existing);
+    }
+    if (this.mainProjectPromise !== null) {
+      return this.mainProjectPromise;
+    }
+    const pending = (async () => {
+      const loaded = this.projects.find(main_path);
+      if (loaded !== undefined) return this.project_session_receipt(loaded);
+      if (default_native_fs.exists(main_path)) {
+        return this.open_project({ path: main_path });
+      }
+      await default_native_fs.make_dir_async(path.dirname(main_path));
+      return this.create_project({
+        path: main_path,
+        source_paths: [],
+        ...(body["languages"] !== undefined ? { languages: body["languages"] } : {}),
+      });
+    })().finally(() => {
+      if (this.mainProjectPromise === pending) this.mainProjectPromise = null;
+    });
+    this.mainProjectPromise = pending;
+    return pending;
+  }
+
   /** 全局只保留一个未命名工程。复用时只应用传入的语言，保留原回收基线。 */
   public async create_temporary_project(body: JsonRecord): Promise<JsonRecord> {
     return this.globalGate.run_lifecycle(async (signal) => {
@@ -365,6 +414,7 @@ export class BackendServices<Agent extends ProjectAgentLifecycle = ProjectAgentL
       project: {
         projectId: project.id,
         path: project.path,
+        main: this.is_main_project(project),
         temporary: project.temporary_baseline !== undefined,
         loaded: true,
         name: path.basename(project.path),

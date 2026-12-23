@@ -217,6 +217,7 @@ async function register_handlers(
 ): Promise<void> {
   const { register_desktop_ipc_handlers } = await import("./desktop-ipc-host");
   register_desktop_ipc_handlers({
+    telegram: async () => ({ state: "off", userId: "", bot: "" }),
     trayHost: options.trayHost ?? null,
     getMainWindow: () => (options.mainWindow ?? null) as never,
     getLogWindowHost: () => null,

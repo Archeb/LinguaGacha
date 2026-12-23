@@ -3,6 +3,46 @@ import type { LocaleMessageSchema } from "../../types";
 
 export const vi_vn_function_settings_page = {
   title: "Cài đặt chức năng",
+  agent: {
+    memory: "Bộ nhớ",
+    schedules: "Tác vụ đã lên lịch",
+    refresh: "Làm mới",
+    memoryHint: "Tự động lưu và dùng chung cho mọi dự án trên máy. Nội dung được gửi đến mô hình. Không ghi thông tin mật.",
+    limit: "Hãy rút ngắn nội dung trước khi lưu.",
+    scheduleHint: "Theo giờ địa phương. Cần duy trì ứng dụng đang chạy.",
+    needProject: "Mở hoặc lưu dự án trước khi tạo tác vụ.",
+    empty: "Không có tác vụ",
+    running: "Đang chạy",
+    done: "Hoàn tất",
+    paused: "Đã tạm dừng",
+    enabled: "Đã bật",
+    daily: "Hằng ngày",
+    everyMinutes: "Chu kỳ (phút)",
+    at: "Một lần",
+    afterMinutes: "Sau (phút)",
+    interval: "Mỗi {N} phút",
+    next: "Lần chạy tiếp",
+    problem: "Lần trước chưa xong",
+    resume: "Tiếp tục",
+    pause: "Tạm dừng",
+    activate: "Lưu và bật",
+    project: "Dự án",
+    prompt: "Nội dung tác vụ",
+    remove: "Xóa tác vụ này?",
+  },
+  telegram: {
+    token: "Bot Token",
+    title: "Điều khiển qua Telegram",
+    off: "Đã tắt",
+    connecting: "Đang kết nối",
+    connected: "Đã kết nối",
+    error: "Kết nối thất bại. Kiểm tra token, ID, proxy và kho khóa hệ thống.",
+    connect: "Xác minh và bật",
+    test: "Kiểm tra token",
+    disable: "Tắt",
+    hint: "Tạo bot riêng với @BotFather. Chỉ nhập ID số của chính bạn. Tài khoản này có thể điều khiển Agent cục bộ, chạy công cụ và đọc tệp làm việc. Tắt để xóa token đã lưu.",
+    user: "ID người dùng Telegram",
+  },
   fields: {
     preceding_lines_threshold: {
       title: "Số mục ngữ cảnh phía trước",
@@ -40,6 +80,10 @@ export const vi_vn_function_settings_page = {
     output_folder_open_on_finish: {
       title: "Mở thư mục đầu ra sau khi xuất",
       description: "Tự động mở thư mục đầu ra sau khi xuất bản dịch thành công",
+    },
+    sound_enable: {
+      title: "Hiệu ứng âm thanh ứng dụng",
+      description: "Bật hoặc tắt âm báo trong toàn bộ ứng dụng. Bật theo mặc định.",
     },
     prompt_enhancement_enable: {
       title: "Tăng cường chỉ dẫn dịch hàng loạt",

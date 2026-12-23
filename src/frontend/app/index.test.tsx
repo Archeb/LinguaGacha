@@ -222,6 +222,29 @@ it("临时工程创建失败保留标题栏并呈现恢复入口，通知宿主�
   await vi.waitFor(() => expect(rendererReady).toHaveBeenCalledOnce());
 });
 
+it("侧栏记忆离开时保存，定时任务可跨工程暂停",async()=>{
+  start_without_project();
+  await render_app({});
+  await act(async()=>stream.onopen());
+  const job={id:"one",projectName:"测试.lg",prompt:"检查进度",paused:false,last:"pending",daily:"08:00"};
+  desktop.api_fetch.mockImplementation(async(route:string,args:{action?:string})=>{
+    if(route==="/api/agent/memory/read")return {version:"1",text:"偏好"};
+    if(route==="/api/agent/memory/save")return {version:"2",text:"新偏好"};
+    if(route==="/api/agent/schedule")return {jobs:[{...job,paused:args.action==="pause"}]};
+    return {};
+  });
+  await act(async()=>button("记忆").click());
+  const view=EditorView.findFromDOM(container.querySelector(".document-editor .cm-editor")!)!;
+  expect(view.state.doc.toString()).toBe("偏好");
+  await act(async()=>view.dispatch({changes:{from:0,insert:"新"}}));
+  await act(async()=>button("定时任务").click());
+  expect(desktop.api_fetch).toHaveBeenCalledWith("/api/agent/memory/save",{version:"1",text:"新偏好"});
+  expect(container.textContent).toContain("检查进度");
+  const pause=Array.from(container.querySelectorAll("button")).find(item=>item.textContent==="暂停")!;
+  await act(async()=>pause.click());
+  expect(container.textContent).toContain("已暂停");
+});
+
 it("冷启动临时工程：技能页返回保留草稿，首条消息先转正再投递新会话", async () => {
   const snapshot = Promise.withResolvers<AgentChatSnapshot>();
   start_without_project(snapshot.promise);

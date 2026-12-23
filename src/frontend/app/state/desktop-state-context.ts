@@ -17,6 +17,7 @@ export type QualityRuleCounts = Readonly<Record<QualityRuleKind, number>>;
 export type ProjectSnapshot = {
   path: string;
   projectId?: string;
+  main?: boolean; // 全应用唯一默认主会话工程。
   temporary: boolean; // 未命名工程只在当前打开周期存在，转正后变为 false。
   loaded: boolean;
   file_count: number; // 统计工程资产，包含零条目资产。

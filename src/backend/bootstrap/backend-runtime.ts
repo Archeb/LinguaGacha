@@ -183,7 +183,13 @@ export async function run_backend_runtime(args: {
 
   try {
     start_result = await bootstrap.start();
+    const paths = start_result.backendServices.app.paths;
     const ready: BackendRuntimeReady = {
+      telegram: {
+        settings: paths.get_user_data_path("telegram.json"),
+        projects: paths.get_user_data_path("projects", "telegram"),
+        workspace: paths.get_agent_workspace_root_dir(),
+      },
       apiBaseUrl: start_result.apiBaseUrl,
       appVersion: start_result.backendServices.app.metadata.read_version(),
       berserkerUpdateRootDir:

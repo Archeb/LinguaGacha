@@ -10,6 +10,8 @@ import {
   IPC_CHANNEL_PICK_PATH,
   IPC_CHANNEL_QUIT_APP,
   IPC_CHANNEL_MINIMIZE_TO_TRAY,
+  IPC_CHANNEL_TELEGRAM,
+  IPC_CHANNEL_TELEGRAM_PROJECT,
   IPC_CHANNEL_APP_LOCALE,
   IPC_CHANNEL_RENDERER_DIAGNOSTICS,
   IPC_CHANNEL_OPEN_LOG_WINDOW,
@@ -76,6 +78,13 @@ const DESKTOP_BRIDGE_API: DesktopBridgeApi = {
   },
   async minimizeToTray() {
     await ipcRenderer.invoke(IPC_CHANNEL_MINIMIZE_TO_TRAY);
+  },
+  telegram: (request) => ipcRenderer.invoke(IPC_CHANNEL_TELEGRAM, request),
+  onTelegramProject(callback) {
+    const refresh = (_event: Electron.IpcRendererEvent, receipt: unknown, previousId?: string) =>
+      callback(receipt, previousId);
+    ipcRenderer.on(IPC_CHANNEL_TELEGRAM_PROJECT, refresh);
+    return () => ipcRenderer.removeListener(IPC_CHANNEL_TELEGRAM_PROJECT, refresh);
   },
   setAppLocale(locale) {
     ipcRenderer.send(IPC_CHANNEL_APP_LOCALE, locale);

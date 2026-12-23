@@ -85,7 +85,11 @@ describe("run_backend_runtime", () => {
       backendServices: {
         app: {
           metadata: { read_version: () => "1.2.3" },
-          paths: { get_berserker_update_root_dir: () => "E:/userdata/berserker" },
+          paths: {
+            get_berserker_update_root_dir: () => "E:/userdata/berserker",
+            get_user_data_path: (...parts: string[]) => "E:/userdata/" + parts.join("/"),
+            get_agent_workspace_root_dir: () => "E:/userdata/workspace",
+          },
         },
         logManager: runtime_mocks.log_manager,
       },
@@ -107,6 +111,11 @@ describe("run_backend_runtime", () => {
       data: {
         apiBaseUrl: "http://127.0.0.1:4567",
         berserkerUpdateRootDir: "E:/userdata/berserker",
+        telegram: {
+          settings: "E:/userdata/telegram.json",
+          projects: "E:/userdata/projects/telegram",
+          workspace: "E:/userdata/workspace",
+        },
         appVersion: "1.2.3",
       },
     });

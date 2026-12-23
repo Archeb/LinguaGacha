@@ -1,4 +1,4 @@
-import { request_temporary_project } from "@frontend/features/project-lifecycle/request-temporary-project";
+import { request_main_project } from "@frontend/features/project-lifecycle/request-temporary-project";
 import { createBatchTaskSnapshotStore } from "./batch-task-snapshot-store";
 import { createProjectChangeSignalStore } from "./project-change-signal-store";
 import {
@@ -14,6 +14,7 @@ import {
 } from "react";
 import { api_fetch, api_get, DesktopApiError } from "@frontend/app/desktop/desktop-api";
 import { subscribe_desktop_events } from "@frontend/app/desktop/desktop-events";
+import { set_app_sound_enabled } from "@frontend/app/feedback/desktop-attention";
 import { push_error_toast, push_toast } from "@frontend/app/feedback/desktop-toast";
 import { create_text_resolver } from "@shared/i18n";
 import { resolve_app_locale, type AppLanguage } from "@domain/app-language";
@@ -27,6 +28,7 @@ import {
 } from "@shared/model-auth";
 import { MODEL_CATALOG_UPDATED_EVENT_TOPIC } from "@shared/model-catalog";
 import { PROJECT_DATA_SECTIONS, PROJECT_CHANGE_EVENT_TOPIC } from "@shared/project-event";
+import { AGENT_SCHEDULE_EVENT_TOPIC } from "@shared/agent";
 import { RUNTIME_ACTIVITY_EVENT_TOPIC } from "@shared/runtime-activity";
 import { apply_model_catalog_revision } from "./model-catalog-store";
 import { apply_antigravity_auth_snapshot, apply_model_auth_snapshot } from "./model-auth-store";
@@ -47,6 +49,7 @@ import {
 
 const EMPTY_PROJECT: ProjectSnapshot = {
   path: "",
+  main: false,
   temporary: false,
   loaded: false,
   file_count: 0,
@@ -78,6 +81,9 @@ export function DesktopStateProvider({ children }: { children: ReactNode }): JSX
       );
     });
   }, [registry, settings.app_language]);
+  useLayoutEffect(() => {
+    set_app_sound_enabled(settings.sound_enable);
+  }, [settings.sound_enable]);
   const [active_id, set_active_id] = useState<string>();
   const [open_projects, set_open_projects] = useState(() => registry.values());
   const [language_updating, set_language_updating] = useState(false);
@@ -134,7 +140,7 @@ export function DesktopStateProvider({ children }: { children: ReactNode }): JSX
       set_active_id(undefined);
       notify();
       try {
-        const receipt = await request_temporary_project();
+        const receipt = await request_main_project();
         if (token !== projects_request.current) return registry.values();
         if (!registry.update(receipt)) throw new TypeError("Invalid temporary project receipt.");
       } catch (error) {
@@ -150,7 +156,10 @@ export function DesktopStateProvider({ children }: { children: ReactNode }): JSX
     }
     const projects = registry.values();
     set_active_id((current) =>
-      current && registry.get(current) ? current : projects[0]?.snapshot.projectId,
+      current && registry.get(current)
+        ? current
+        : (projects.find((project) => project.snapshot.main)?.snapshot.projectId ??
+          projects[0]?.snapshot.projectId),
     );
     notify();
     return projects;
@@ -367,6 +376,22 @@ export function DesktopStateProvider({ children }: { children: ReactNode }): JSX
   const report_stream_error = useEffectEvent((error: unknown) =>
     report_state_error(error, { source: "sse" }),
   );
+  useEffect(
+    () =>
+      window.desktopApp.onTelegramProject((receipt, previousId) => {
+        if (!previousId) {
+          apply_project_load(receipt);
+          return;
+        }
+        // 远程改名同样交接本机草稿和附件，保留桌面正在查看的工程。
+        const project = registry.replace_relocated_project(previousId, receipt);
+        if (!project) return;
+        projects_request.current++;
+        set_active_id((current) => (current === previousId ? project.snapshot.projectId : current));
+        notify();
+      }),
+    [apply_project_load, registry, notify],
+  );
   const catalog = useEffectEvent((payload: unknown) => {
     if (apply_model_catalog_revision(payload))
       push_toast(
@@ -404,6 +429,9 @@ export function DesktopStateProvider({ children }: { children: ReactNode }): JSX
         opened = true;
       },
       events: {
+        [AGENT_SCHEDULE_EVENT_TOPIC]: dispatch(async (payload) => {
+          if (payload.status === "opened") await refresh_projects();
+        }),
         [PROJECT_CHANGE_EVENT_TOPIC]: dispatch(async (payload) => {
           const event = normalize_project_change_event(payload);
           if (event) await apply_changes({ accepted: true, changes: [event] });

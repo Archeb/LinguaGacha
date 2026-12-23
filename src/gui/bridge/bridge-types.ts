@@ -100,3 +100,12 @@ export type DesktopUpdateLaunchRequest = {
 export type DesktopUpdateLaunchResult = {
   status: "launched";
 };
+export type TelegramSettingsRequest =
+  | { action: "status" | "disable" }
+  | { action: "connect" | "test"; token: string; userId: string };
+
+export type TelegramStatus = Readonly<{
+  state: "off" | "connecting" | "connected" | "error";
+  userId: string;
+  bot: string;
+}>;

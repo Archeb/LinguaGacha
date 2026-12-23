@@ -8,6 +8,8 @@ export type RouteId =
   | "proofreading"
   | "files"
   | "function-settings"
+  | "memory"
+  | "schedules"
   | "glossary"
   | "text-preserve"
   | "pre-translation-replacement"

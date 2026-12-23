@@ -8,7 +8,8 @@ export const REQUEST_TIMEOUT_MAX = 9_999_999;
 
 export type FunctionBooleanSettingField =
   | "prompt_enhancement_enable"
-  | "output_folder_open_on_finish";
+  | "output_folder_open_on_finish"
+  | "sound_enable";
 
 export type FunctionSettingsSnapshot = Pick<
   SettingsSnapshot,
@@ -49,6 +50,7 @@ export function build_function_settings_snapshot(
     translation_save_mode: settings_snapshot.translation_save_mode,
     translation_fixed_path: settings_snapshot.translation_fixed_path,
     output_folder_open_on_finish: settings_snapshot.output_folder_open_on_finish,
+    sound_enable: settings_snapshot.sound_enable,
     request_timeout: settings_snapshot.request_timeout,
     preceding_lines_threshold: settings_snapshot.preceding_lines_threshold,
     following_lines_threshold: settings_snapshot.following_lines_threshold,

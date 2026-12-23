@@ -33,6 +33,8 @@ export function create_desktop_bridge_api_mock(
     getPathForFile: () => "",
     setTitleBarTheme: () => {},
     minimizeToTray: async () => undefined,
+    telegram: async () => ({ state: "off", userId: "", bot: "" }),
+    onTelegramProject: () => () => {},
     setAppLocale: () => undefined,
     requestUserAttention: async () => false,
     quitApp: async () => {},

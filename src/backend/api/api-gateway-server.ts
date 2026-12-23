@@ -33,6 +33,7 @@ const CORS_ALLOWED_HEADERS = "Content-Type"; // 上传与 JSON 请求共用标�
 export interface ApiGatewayServerOptions {
   backendServices: BackendServices<AgentService>;
   skillsService: AgentSkillsApi;
+  schedule: ApiRouteContext["schedule"];
   personalityService: Pick<AgentPersonalityService, "read" | "save">;
   eventStream: ApiStreamHub;
 }
@@ -159,6 +160,7 @@ export class ApiGatewayServer {
       app,
       services,
       skills: this.options.skillsService,
+      schedule:this.options.schedule,
       personality: this.options.personalityService,
       postJson: (path_name, handler) =>
         register_post_json_route(app, path_name, handler, this.respond_error),

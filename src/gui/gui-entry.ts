@@ -1,4 +1,6 @@
 import { DesktopTrayHost } from "./shell/desktop-tray-host";
+import { TelegramHost } from "./telegram/telegram-host";
+import { IPC_CHANNEL_TELEGRAM_PROJECT } from "./gui-ipc-contract";
 import { supports_minimize_to_tray } from "./shell/shell-contract";
 import {
   type AppLanguage,
@@ -48,6 +50,7 @@ export function run_gui_entry(options: GuiEntryOptions): void {
     return;
   }
   let tray_host: DesktopTrayHost | null = null;
+  let telegram: TelegramHost | null = null;
   const desktop_bundle_dir = options.desktopBundleDir;
   configure_renderer_public_path(desktop_bundle_dir);
   configure_development_remote_debugging();
@@ -161,6 +164,7 @@ export function run_gui_entry(options: GuiEntryOptions): void {
     app_version: string,
   ): void {
     register_desktop_ipc_handlers({
+      telegram: (request) => telegram!.settings(request),
       trayHost: tray_host,
       getMainWindow: () => win,
       getLogWindowHost: () => log_window_host,
@@ -194,6 +198,7 @@ export function run_gui_entry(options: GuiEntryOptions): void {
         // 逐项等待，任一资源释放失败仍继续清理后续资源。
         for (const close of [
           () => active_ping?.dispose(),
+          () => telegram?.dispose(),
           () => backend_runtime.stop(),
           () => pdf_host.dispose(),
           () => image_text_host.dispose(),
@@ -272,6 +277,14 @@ export function run_gui_entry(options: GuiEntryOptions): void {
         { redirects: "request" },
       );
       update_http_client = http_client;
+      telegram = new TelegramHost(
+        backend_start_result,
+        http_client.fetch,
+        (receipt, previousId) => {
+          if (win && !win.isDestroyed())
+            win.webContents.send(IPC_CHANNEL_TELEGRAM_PROJECT, receipt, previousId);
+        },
+      );
       desktop_update_service = new DesktopUpdateService({
         appRoot: app_root,
         updateRootDir: backend_start_result.berserkerUpdateRootDir,

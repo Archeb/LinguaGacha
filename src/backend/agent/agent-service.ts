@@ -1,4 +1,6 @@
+import path from "node:path";
 import type { AcpService } from "../acp/acp-service";
+import { default_native_fs } from "../../native/native-fs";
 import { create_agent_batch_llm_request_tool } from "./tools/batch-llm-request";
 import { format_search_prompt } from "./search/description";
 import { create_search_port, resolve_agent_search_model } from "./search/request";
@@ -8,7 +10,6 @@ import {
 } from "../batch-request/batch-request-service";
 import { AgentCompactionError } from "./agent-compaction";
 import { randomUUID } from "node:crypto";
-import type { ProjectDatabase } from "../database/database-operations";
 import type { AgentChatStorage, AgentChatRecord } from "../database/agent-chat-storage";
 import { create_agent_workspace_apply_tool } from "./tools/workspace-apply";
 import type { AgentFile, AgentDocument } from "../../shared/agent-workspace-file";
@@ -72,6 +73,9 @@ import {
 import type { ChatGPTAuthService } from "../auth/chatgpt-auth-service";
 import type { PiModelCatalogReader } from "../llm/pi-model-catalog";
 import { create_agent_read_skill_tool } from "./tools/read-skill";
+import { create_memory_tool, memory_prompt } from "./tools/memory";
+import type { AgentSchedule } from "./agent-schedule";
+import type { AgentSubagentManager, SubagentSource } from "./agent-subagent";
 import { create_agent_ask_user_tool } from "./tools/ask-user";
 import { AgentInputQueue } from "./agent-input-queue";
 import type { AgentWorkspacePort } from "./workspace/service";
@@ -91,15 +95,32 @@ import { AgentRuntimeLog, type AgentStopReason, type AgentLogStatus } from "./ag
 const AGENT_TOKEN_SPEED_PUBLISH_INTERVAL_MS = 250;
 const AGENT_TOKEN_SPEED_DECIMAL_PLACES = 2;
 const AGENT_RECENT_EVENTS_LIMIT = 64; // 命令回执附带增量事件的有界缓存，超出时由前端快照自愈
+const SCHEDULE_TIMEOUT_MS = 30 * 60_000;
+const SCHEDULE_STOP_RETRY_MS = 1000;
 const AGENT_WORKSPACE_CONTRACT_PROMPT = format_agent_workspace_contract_prompt();
 const EMPTY_AGENT_CONTEXT = Object.freeze({ tokens: null, compactable: false });
 const EMPTY_AGENT_USAGE = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
+export type AgentChatStorePort = Pick<
+  AgentChatStorage,
+  "read" | "read_batch" | "create" | "replace_id" | "save_upload" | "reset" | "close"
+> & {
+  open_storage: () => Promise<Storage>;
+};
+
 type AgentServiceOptions = {
+  schedule?: AgentSchedule;
+  subagentManager?: AgentSubagentManager;
+  subagent?: { runId: string; label: string; source: SubagentSource };
+  fixedWorkspaceId?: string | undefined; // 主会话永久复用同一工作区目录，重置对话只清上下文。
+  memoryFile?: string;
   projectId: string;
   projectPath: string;
-  database: Pick<ProjectDatabase, "open_agent_store">;
-  directories: Pick<AgentWorkspaceDirectories, "create" | "claim" | "remove" | "schedule_prune">;
+  database: { open_agent_store: (projectPath: string) => AgentChatStorePort };
+  directories: Pick<
+    AgentWorkspaceDirectories,
+    "create" | "claim" | "ensure" | "remove" | "schedule_prune"
+  >;
   protectedChatIds: Set<string>;
   resources: LoadedAgentResources;
   auth?: ChatGPTAuthService;
@@ -192,7 +213,7 @@ export class AgentService {
   private token_speed_updated_at: number | null = null;
   private run_output: AgentRunOutputSnapshot = null; // 冻结值，仅属运行态；不入库避免持续增长日志放大整条持久化与序列化开销。
   private completed_round: AgentCompletedRoundSnapshot | null = null; // 收尾前暂存结果，随空闲状态一起发布。
-  private readonly store: AgentChatStorage;
+  private readonly store: AgentChatStorePort;
   private record: AgentChatRecord | null = null;
   private pending_chat_id: string | null = null; // 首次写入前发布给前端的对话身份。
   private resetting: Promise<void> | null = null; // 快照和关闭等待新旧对话交接。
@@ -227,6 +248,156 @@ export class AgentService {
     return this.run?.execution ?? null;
   }
 
+  /** 确保会话工作区已初始化并返回 work/ 目录路径。 */
+  public async ensure_work_dir(): Promise<string> {
+    await this.ensure_schedule_chat();
+    const work_dir = path.join(this.workspace.root_path, "work");
+    await default_native_fs.make_dir_async(work_dir);
+    return work_dir;
+  }
+
+  /** 在隔离的 Subagent 实例中执行单轮任务并返回公开正文与 work/ 目录。 */
+  public async run_subagent_turn(
+    prompt: string,
+    timeout_ms = SCHEDULE_TIMEOUT_MS,
+  ): Promise<{ status: string; messages: string[]; workDir: string }> {
+    await this.ensure_schedule_chat();
+    const chat = this.require_chat();
+    const commandId = "subagent-turn-" + (this.options.subagent?.runId ?? random_id(8));
+    const message = this.read_message({ text: prompt });
+    const run = this.begin_run({ id: commandId, kind: "send", request: message });
+    const execution = run.execution;
+    const stop = () => {
+      if (this.execution !== execution) return;
+      if (!chat.can_stop) {
+        timer = setTimeout(stop, SCHEDULE_STOP_RETRY_MS);
+        return;
+      }
+      this.cancel_execution(chat, execution, "user");
+    };
+    let timer = setTimeout(stop, timeout_ms);
+    try {
+      await this.accept(run, () => this.prepare_run(chat, run, message));
+      await run.settlement;
+      const messages: string[] = [];
+      let collecting = false;
+      for (const entry of chat.entries) {
+        if (entry.kind === "user_message" && entry.delivery === "round") {
+          if (collecting) break;
+          collecting = entry.id === execution.roundId;
+        } else if (collecting && entry.kind === "assistant_message") {
+          const text = entry.parts
+            .filter((part) => part.kind === "text")
+            .map((part) => part.text)
+            .join("\n");
+          if (text.trim()) messages.push(text);
+        }
+      }
+      return {
+        status: execution.roundId
+          ? (chat.state.rounds[execution.roundId]?.status ?? "error")
+          : "error",
+        messages,
+        workDir: path.join(this.workspace.root_path, "work"),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 将后台 Subagent 的执行回执投递到主会话队列并唤醒主 Agent 汇总回复。 */
+  public async deliver_subagent_report(run_id: string, text: string): Promise<void> {
+    const chatId = await this.ensure_schedule_chat();
+    const chat = this.require_chat();
+    const commandId = "subagent-report-" + run_id;
+    const paused = chat.queue.is_paused && chat.queue.has_items && this.state === "idle";
+    if (paused) {
+      await this.input_command("continue", { chatId, commandId, message: { text } });
+    } else {
+      await this.input_command("send", { chatId, commandId, text });
+    }
+  }
+
+  /** 空工程的预留身份不会跨重启保存，创建定时任务前先落盘。 */
+  public async ensure_schedule_chat(): Promise<string> {
+    const id = this.chat_id;
+    await this.command_chat(id);
+    return id;
+  }
+
+  public owns_chat(id: string): boolean {
+    return !this.disposed && this.record?.id === id;
+  }
+
+  public can_schedule(): boolean {
+    return (
+      !this.disposed &&
+      this.resetting === null &&
+      this.recovering === null &&
+      !this.run &&
+      this.input_commands.size === 0 &&
+      this.chat !== null &&
+      !this.chat.sealed &&
+      !this.chat.queue.has_items
+    );
+  }
+
+  /** 调度不插队。执行预算绑定首次轮次，不影响用户随后排队的输入。 */
+  public async run_scheduled(
+    id: string,
+    due: number,
+    prompt: string,
+    onQuestion: NonNullable<AgentExecution["onScheduledQuestion"]>,
+  ): Promise<{ status: string; messages: string[] }> {
+    const chat = this.require_chat();
+    if (!this.can_schedule()) throw new AppErrors.AppError("runtime.busy");
+    const commandId = "schedule-" + id + "-" + due;
+    if (chat.state.commands[commandId]?.status === "accepted")
+      return { status: "accepted", messages: [] };
+    const message = this.read_message({
+      text: "[定时任务 " + id + " · " + new Date(due).toISOString() + "]\n" + prompt,
+    });
+    const run = this.begin_run({ id: commandId, kind: "send", request: message });
+    const execution = run.execution;
+    execution.onScheduledQuestion = onQuestion;
+    const stop = () => {
+      if (this.execution !== execution) return;
+      if (!chat.can_stop) {
+        timer = setTimeout(stop, SCHEDULE_STOP_RETRY_MS);
+        return;
+      }
+      this.cancel_execution(chat, execution, "user");
+    };
+    let timer = setTimeout(stop, SCHEDULE_TIMEOUT_MS);
+    try {
+      await this.accept(run, () => this.prepare_run(chat, run, message));
+      await run.settlement;
+      // 同一租约可能已经接续用户排队的下一轮，只投递原定时轮次的公开正文。
+      const messages: string[] = [];
+      let collecting = false;
+      for (const entry of chat.entries) {
+        if (entry.kind === "user_message" && entry.delivery === "round") {
+          if (collecting) break;
+          collecting = entry.id === execution.roundId;
+        } else if (collecting && entry.kind === "assistant_message") {
+          const text = entry.parts
+            .filter((part) => part.kind === "text")
+            .map((part) => part.text)
+            .join("\n");
+          if (text.trim()) messages.push(text);
+        }
+      }
+      return {
+        status: execution.roundId
+          ? (chat.state.rounds[execution.roundId]?.status ?? "error")
+          : "error",
+        messages,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** 连接工程生命周期、技能变更与提问协调器，会话事实统一提交后发布。 */
   private constructor(private readonly options: AgentServiceOptions) {
     this.store = options.database.open_agent_store(options.projectPath);
@@ -246,7 +417,13 @@ export class AgentService {
     this.publish = (topic, payload) =>
       options.publish(topic, { ...payload, projectId: options.projectId });
     // 待回答的问题只在当前工具等待期间发布，重开会话时由 SDK 取消遗留任务。
-    this.questions = new AgentQuestionCoordinator(() => this.publish_snapshot());
+    this.questions = new AgentQuestionCoordinator(() => {
+      this.publish_snapshot();
+      const execution = this.execution;
+      const question = this.questions.read_pending();
+      if (question && execution?.roundId)
+        execution.onScheduledQuestion?.(question, execution.roundId);
+    });
   }
 
   /** 会话清理期间拒绝激活工作区链接。 */
@@ -444,6 +621,11 @@ export class AgentService {
   public resolve_question(request: JsonRecord): Promise<AgentCommandAck> {
     return this.with_ack(() => {
       this.assert_available();
+      if (request.roundId !== undefined) {
+        this.assert_chat_identity(request.chatId);
+        if (request.roundId !== this.execution?.roundId)
+          throw new AppErrors.AppError("runtime.busy");
+      }
       this.questions.resolve_question(request);
     });
   }
@@ -476,17 +658,24 @@ export class AgentService {
 
   /** 首次写入排他占用快照身份，恢复旧工程时由工作区处理副本认领。 */
   private async open_record(saved: AgentChatRecord | null): Promise<void> {
-    const { directories, protectedChatIds, projectPath } = this.options;
-    const id =
-      saved === null
-        ? await directories.create(this.chat_id)
-        : await directories.claim(saved.id, projectPath, protectedChatIds.has(saved.id));
+    const { directories, protectedChatIds, projectPath, fixedWorkspaceId } = this.options;
+    let id: string;
+    if (fixedWorkspaceId !== undefined) {
+      await directories.ensure(fixedWorkspaceId, projectPath);
+      protectedChatIds.add(fixedWorkspaceId);
+      id = saved?.id ?? this.chat_id;
+    } else {
+      id =
+        saved === null
+          ? await directories.create(this.chat_id)
+          : await directories.claim(saved.id, projectPath, protectedChatIds.has(saved.id));
+    }
     protectedChatIds.add(id);
     let record: AgentChatRecord;
     let created_storage: Storage | undefined;
     try {
       if (saved === null) {
-        await directories.claim(id, projectPath, false);
+        if (fixedWorkspaceId === undefined) await directories.claim(id, projectPath, false);
         // 新对话将登记与建表合并到同一数据库批次，省去首条发送额外开关库。
         const initialized = await this.store.read_batch(async () => {
           const created = await this.store.create(id);
@@ -503,7 +692,7 @@ export class AgentService {
       }
     } catch (error) {
       protectedChatIds.delete(id);
-      if (id !== saved?.id) await directories.remove(id);
+      if (fixedWorkspaceId === undefined && id !== saved?.id) await directories.remove(id);
       throw error;
     }
     await this.activate_record(record, {
@@ -588,7 +777,8 @@ export class AgentService {
       this.record = null;
       this.runtime_gate.update_agent_round_started_at(undefined);
       this.options.protectedChatIds.delete(old.id);
-      await this.options.directories.remove(old.id);
+      if (this.options.fixedWorkspaceId === undefined)
+        await this.options.directories.remove(old.id);
       if (!this.disposed) this.begin_empty_chat();
     }
   }
@@ -997,7 +1187,11 @@ export class AgentService {
           await this.store.close();
         }
       } finally {
-        if (discard_workspace && chat_id !== undefined)
+        if (
+          discard_workspace &&
+          chat_id !== undefined &&
+          this.options.fixedWorkspaceId === undefined
+        )
           await this.options.directories.remove(chat_id);
       }
     }
@@ -1324,9 +1518,20 @@ export class AgentService {
       continueText: () => this.read_continue_text(),
       systemPrompt: () => {
         const override = this.settings.read_setting().agent_personality;
-        return insert_agent_personality(
+        const prompt = insert_agent_personality(
           resources.baseSystemPrompt,
           typeof override === "string" ? override : resources.defaultPersonality,
+        );
+        const withMemory = this.options.memoryFile
+          ? prompt + memory_prompt(this.options.memoryFile)
+          : prompt;
+        if (!this.options.subagent) return withMemory;
+        return (
+          withMemory +
+          "\n\n[后台子任务模式]\n" +
+          `你正在作为独立子 Agent 执行后台任务「${this.options.subagent.label}」。` +
+          "你无法直接向用户提问；如果缺少关键信息无法继续，请在回复中明确说明需要用户确认的问题，交由主 Agent 统一询问。" +
+          "完成后请给出简洁清晰的结果总结；如有需要交付给用户的文件，请写入当前工作区的 work/ 目录并在回复中列出文件名。"
         );
       },
       workspacePrompt: AGENT_WORKSPACE_CONTRACT_PROMPT,
@@ -1435,7 +1640,7 @@ export class AgentService {
           throw error;
         }
       }),
-      create_agent_ask_user_tool(this.questions),
+      ...(this.options.subagent ? [] : [create_agent_ask_user_tool(this.questions)]),
       create_agent_workspace_run_tool({
         run: async ({ script, timeoutMs, callId }, signal) => {
           const execution = this.require_execution();
@@ -1484,6 +1689,13 @@ export class AgentService {
       }),
       create_agent_workspace_apply_tool(this.workspace),
       create_agent_read_skill_tool(() => this.skills.get_current()),
+      ...(!this.options.subagent && this.options.schedule
+        ? [this.options.schedule.tool(this.options.projectPath, chat_id)]
+        : []),
+      ...(!this.options.subagent && this.options.subagentManager
+        ? [this.options.subagentManager.tool()]
+        : []),
+      ...(this.options.memoryFile ? [create_memory_tool(this.options.memoryFile)] : []),
     ];
   }
   /** 每个可见增量参与速度统计，公开速度按时间窗口合并。 */

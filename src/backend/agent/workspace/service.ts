@@ -97,6 +97,7 @@ export class AgentWorkspaceService {
     private readonly options: {
       images: Pick<AgentImageService, "prepare">;
       paths: Pick<AppPathService, "get_agent_workspace_root_dir">;
+      fixedWorkspaceId?: string | undefined; // 主会话永久复用同一工作区目录，重置对话不清理 work/。
       projectPath: string;
       cache: CacheReadPort;
       proofreading: Pick<ProofreadingQueryService, "query_warnings">;
@@ -168,7 +169,7 @@ export class AgentWorkspaceService {
   /** 所有相对路径绑定当前会话目录。 */
   public get root_path(): string {
     if (this.chat_id === null) throw new AppErrors.AppError("project.not_loaded");
-    return this.directories.path(this.chat_id);
+    return this.directories.path(this.options.fixedWorkspaceId ?? this.chat_id);
   }
 
   /** 查询现有文件事实，不触发工作区生成或解析原稿。 */
@@ -273,7 +274,8 @@ export class AgentWorkspaceService {
 
   /** 工具完成、失败或取消后记录本次使用。 */
   private async touch(): Promise<void> {
-    if (this.chat_id !== null) await this.directories.touch(this.chat_id);
+    if (this.chat_id !== null)
+      await this.directories.touch(this.options.fixedWorkspaceId ?? this.chat_id);
   }
 
   /** 脚本已完成的写入跨失败和停止保留，阶段更新由本次执行借用会话写入口。 */
