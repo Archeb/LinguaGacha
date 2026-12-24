@@ -317,11 +317,15 @@ export class BackendServices<Agent extends ProjectAgentLifecycle = ProjectAgentL
     return this.app.paths.get_user_data_path("projects", MAIN_PROJECT_FILE_NAME);
   }
 
-  /** 为后台 Subagent 构造绑定独立运行门的批量请求与批量翻译服务，避免与主会话 gate 冲突报 runtime.busy。 */
+  /** 为后台 Subagent 构造绑定独立运行门的批量请求、批量翻译与文件生成服务，避免与主会话 gate 冲突报 runtime.busy。 */
   public create_subagent_batch_services(
     project: OpenProject<Agent>,
     gate: ProjectOperationGate,
-  ): { batchRequests: BatchRequestService; batchTranslation: BatchTranslationService } {
+  ): {
+    batchRequests: BatchRequestService;
+    batchTranslation: BatchTranslationService;
+    generation: TranslationFileGenerationService;
+  } {
     const tasks = new BatchTaskRuntime(project.path, gate);
     const runner = new BatchTranslationRunner({
       requestPool: this.request_pool,
@@ -348,6 +352,17 @@ export class BackendServices<Agent extends ProjectAgentLifecycle = ProjectAgentL
         project.cache.settings,
         project.log,
         this.modelProviders,
+      ),
+      generation: new TranslationFileGenerationService(
+        gate,
+        project.writes,
+        this.game_directory_operations,
+        this.options.database,
+        this.app.settings,
+        project.path,
+        this.options.fontsDirectory,
+        this.options.openOutputFolder,
+        project.log,
       ),
     };
   }

@@ -219,7 +219,7 @@ export class GuiBackendBootstrap {
               runtimeGate: subagentGate,
               writeStore: mainProject.writes,
               files: mainProject.content,
-              generation: mainProject.generation,
+              generation: subagentBatch.generation,
               logManager: mainProject.log,
               run: runner.run.bind(runner),
               packageSources: package_sources,
