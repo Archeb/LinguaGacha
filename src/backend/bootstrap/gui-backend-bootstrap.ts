@@ -182,8 +182,13 @@ export class GuiBackendBootstrap {
         createSubagent: (mainProject, meta) => {
           const subagentGate = new ProjectOperationGate();
           const subagentStore = create_memory_agent_store();
+          const subagentBatch = services.create_subagent_batch_services(mainProject, subagentGate);
+          const fixedWorkspaceId = services.is_main_project(mainProject) ? "main" : undefined;
+          const initialModel = mainProject.agent?.session_snapshot()?.model ?? null;
           return AgentService.open({
             subagent: meta,
+            fixedWorkspaceId,
+            initialModel,
             memoryFile: resources.paths.get_user_data_path("MEMORY.md"),
             projectId: mainProject.id,
             projectPath: mainProject.path,
@@ -194,8 +199,8 @@ export class GuiBackendBootstrap {
             catalog: services.modelCatalog,
             providers: services.modelProviders,
             images,
-            batchTranslation: mainProject.batchTranslation,
-            batchRequests: mainProject.batchRequests,
+            batchTranslation: subagentBatch.batchTranslation,
+            batchRequests: subagentBatch.batchRequests,
             resources: agent_resources,
             settings: resources.settings,
             userAgent: resources.metadata.build_linguagacha_user_agent(),
@@ -205,6 +210,7 @@ export class GuiBackendBootstrap {
             workspace: new AgentWorkspaceService({
               images,
               paths: resources.paths,
+              fixedWorkspaceId,
               projectPath: mainProject.path,
               cache: mainProject.cache,
               proofreading: mainProject.proofreading.query,

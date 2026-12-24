@@ -145,3 +145,47 @@ it("subagent 工具支持 spawn、list 和 stop", async () => {
   await vi.waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));
   await manager.dispose();
 });
+
+it("共享主工作区时不重复复制到 work/subagents/ 并保留原始 work/ 链接", async () => {
+  const sharedWorkDir = create_temp_dir("lg-subagent-shared-");
+  fs.mkdirSync(path.join(sharedWorkDir, "robot-watch"), { recursive: true });
+  fs.writeFileSync(path.join(sharedWorkDir, "robot-watch", "4425563.html"), "<html>ok</html>");
+
+  const delivered: string[] = [];
+  const mainProject = {
+    id: "main-1",
+    path: path.join(sharedWorkDir, "main.lg"),
+    agent: {
+      ensure_work_dir: vi.fn(async () => sharedWorkDir),
+      deliver_subagent_report: vi.fn(async (_runId: string, text: string) => {
+        delivered.push(text);
+      }),
+    } as unknown as AgentService,
+  } as unknown as OpenProject<AgentService>;
+
+  const services = {
+    ensure_main_project: vi.fn(async () => ({})),
+    find_main_project: vi.fn(() => mainProject),
+    logManager: { warning: vi.fn() },
+  } as unknown as BackendServices<AgentService>;
+
+  const manager = new AgentSubagentManager({
+    services,
+    createSubagent: async () =>
+      ({
+        run_subagent_turn: async () => ({
+          status: "success",
+          messages: ["已完成：[结果](work/robot-watch/4425563.html)"],
+          workDir: sharedWorkDir,
+        }),
+        stop: async () => ({}),
+        dispose: async () => {},
+      }) as unknown as AgentService,
+  });
+
+  const { done } = manager.spawn({ label: "共享巡检", prompt: "执行", source: "schedule" });
+  const result = await done;
+  expect(result.artifacts).toEqual([]);
+  expect(fs.existsSync(path.join(sharedWorkDir, "subagents"))).toBe(false);
+  expect(delivered[0]).toContain("[结果](work/robot-watch/4425563.html)");
+});

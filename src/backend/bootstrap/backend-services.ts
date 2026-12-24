@@ -317,6 +317,41 @@ export class BackendServices<Agent extends ProjectAgentLifecycle = ProjectAgentL
     return this.app.paths.get_user_data_path("projects", MAIN_PROJECT_FILE_NAME);
   }
 
+  /** 为后台 Subagent 构造绑定独立运行门的批量请求与批量翻译服务，避免与主会话 gate 冲突报 runtime.busy。 */
+  public create_subagent_batch_services(
+    project: OpenProject<Agent>,
+    gate: ProjectOperationGate,
+  ): { batchRequests: BatchRequestService; batchTranslation: BatchTranslationService } {
+    const tasks = new BatchTaskRuntime(project.path, gate);
+    const runner = new BatchTranslationRunner({
+      requestPool: this.request_pool,
+      auth: this.modelAuth,
+      llmClient: this.llm_client,
+      builtinRoot: this.app.paths.get_builtin_root(),
+      taskStore: new BatchTranslationProjectStore(project.path, project.cache, project.writes),
+      taskRuntime: tasks,
+      executorClient: this.work_unit_worker_pool,
+    });
+    return {
+      batchRequests: new BatchRequestService(
+        tasks,
+        this.request_pool,
+        this.llm_client,
+        this.modelAuth,
+        project.log,
+        this.modelProviders,
+      ),
+      batchTranslation: new BatchTranslationService(
+        runner,
+        tasks,
+        this.app.settings,
+        project.cache.settings,
+        project.log,
+        this.modelProviders,
+      ),
+    };
+  }
+
   /** 判断工程是否为全应用唯一默认主会话工程。 */
   public is_main_project(project: Pick<OpenProject<Agent>, "path">): boolean {
     return (

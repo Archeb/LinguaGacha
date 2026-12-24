@@ -113,6 +113,7 @@ type AgentServiceOptions = {
   subagentManager?: AgentSubagentManager;
   subagent?: { runId: string; label: string; source: SubagentSource };
   fixedWorkspaceId?: string | undefined; // 主会话永久复用同一工作区目录，重置对话只清上下文。
+  initialModel?: AgentChatModelBinding | null | undefined; // Subagent 继承主会话当前选定的模型与思考等级。
   memoryFile?: string;
   projectId: string;
   projectPath: string;
@@ -699,6 +700,12 @@ export class AgentService {
       storage: created_storage,
       isNew: saved === null,
     });
+    if (saved === null && this.options.initialModel && this.chat !== null) {
+      const initial = this.options.initialModel;
+      await this.chat.change((state) => {
+        state.model = initial;
+      });
+    }
     // 历史工作区可能含数千个中间文件，后台串行回收以免阻塞发送与打开关键路径。
     directories.schedule_prune(protectedChatIds);
   }

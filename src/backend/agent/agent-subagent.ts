@@ -115,6 +115,8 @@ async function collect_subagent_artifacts(
   runId: string,
 ): Promise<string[]> {
   if (!fs.exists(sourceWorkDir)) return [];
+  // 共享主工作区时产物已在最终 work/ 路径下，无需重复复制到 work/subagents/<runId>/。
+  if (fs.to_identity_path(sourceWorkDir) === fs.to_identity_path(targetWorkDir)) return [];
   const artifacts: string[] = [];
   const destinationBase = path.join(targetWorkDir, "subagents", runId);
 
