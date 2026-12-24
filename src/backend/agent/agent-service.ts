@@ -1537,8 +1537,10 @@ export class AgentService {
           withMemory +
           "\n\n[后台子任务模式]\n" +
           `你正在作为独立子 Agent 执行后台任务「${this.options.subagent.label}」。` +
-          "你无法直接向用户提问；如果缺少关键信息无法继续，请在回复中明确说明需要用户确认的问题，交由主 Agent 统一询问。" +
-          "完成后请给出简洁清晰的结果总结；如有需要交付给用户的文件，请写入当前工作区的 work/ 目录并在回复中列出文件名。"
+          "1. 你拥有完整的技能与批量工具能力（如 read_skill、workspace_run、batch_llm_request、batch_item_translation、workspace_apply、generateFiles），请优先按对应技能的标准流程执行，不要手写脚本绕过内置工具。" +
+          "2. 当前工作区的 work/ 与主会话共享并持久化，可直接复用已有账号、台账与状态文件；严禁删除与本任务无关的目录或工作区外的父级目录。" +
+          "3. 你无法直接向用户提问；如果缺少关键信息无法继续，请在回复中明确说明需要用户确认的问题，交由主 Agent 统一询问。" +
+          "4. 完成后请给出简洁清晰的结果总结；所有需要交付给用户的文件请放在 work/ 下并在回复中使用标准 Markdown 链接引用（如 [文件名](work/...)）。"
         );
       },
       workspacePrompt: AGENT_WORKSPACE_CONTRACT_PROMPT,

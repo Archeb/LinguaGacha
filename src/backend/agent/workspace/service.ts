@@ -82,6 +82,30 @@ export type AgentWorkspaceRunInput = Readonly<{
   onFilesGenerated?: () => void; // 生成成功即通知本轮，即使脚本后续步骤失败。
 }>;
 
+const SHARED_WORKSPACE_LOCKS = new Map<string, Promise<void>>(); // 同一物理工作区目录由主会话与 Subagent 共享时串行化快照与提交。
+
+async function run_workspace_dir_exclusive<T>(
+  root_path: string,
+  fs: NativeFs,
+  action: () => Promise<T>,
+): Promise<T> {
+  const key = fs.to_identity_path(root_path);
+  const previous = SHARED_WORKSPACE_LOCKS.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.catch(() => undefined).then(() => current);
+  SHARED_WORKSPACE_LOCKS.set(key, tail);
+  await previous.catch(() => undefined);
+  try {
+    return await action();
+  } finally {
+    release();
+    if (SHARED_WORKSPACE_LOCKS.get(key) === tail) SHARED_WORKSPACE_LOCKS.delete(key);
+  }
+}
+
 /** 当前 Agent 会话磁盘工作区。协调快照增量同步、脚本运行、变更提交与文件访问。 */
 export class AgentWorkspaceService {
   private upload_store: AgentUploadStore | null = null; // 随目录切换重建当前上传登记
@@ -98,6 +122,7 @@ export class AgentWorkspaceService {
       images: Pick<AgentImageService, "prepare">;
       paths: Pick<AppPathService, "get_agent_workspace_root_dir">;
       fixedWorkspaceId?: string | undefined; // 主会话永久复用同一工作区目录，重置对话不清理 work/。
+      sharedWorkspace?: boolean | undefined; // Subagent 共享主工作区时，启动不清空正在使用的快照目录。
       projectPath: string;
       cache: CacheReadPort;
       proofreading: Pick<ProofreadingQueryService, "query_warnings">;
@@ -232,17 +257,22 @@ export class AgentWorkspaceService {
   ): Promise<void> {
     await this.close();
     this.chat_id = id;
+    const workspace_id = this.options.fixedWorkspaceId ?? id;
     this.upload_store = new AgentUploadStore(
       this.root_path,
       this.native_fs,
       uploads,
       async (file) => {
         await saveUpload(file);
-        await this.directories.touch(id);
+        await this.directories.touch(workspace_id);
       },
     );
-    // 仅清理数据快照，原稿目录由 ensure_sources 按磁盘清单核对复用或增量重建。
-    await this.snapshots.clear_snapshot();
+    // 共享工作区（如后台 Subagent）跳过全量清快照，避免并发清空主会话正在使用的 changes/ 与 items/。
+    if (!this.options.sharedWorkspace) {
+      await run_workspace_dir_exclusive(this.root_path, this.native_fs, () =>
+        this.snapshots.clear_snapshot(),
+      );
+    }
     await Promise.all([
       this.native_fs.make_dir_async(path.join(this.root_path, AGENT_WORKSPACE_WORK_ROOT)),
       this.native_fs.make_dir_async(path.join(this.root_path, "uploads")),
@@ -255,7 +285,7 @@ export class AgentWorkspaceService {
         }),
       ),
     ]);
-    await this.directories.touch(id);
+    await this.directories.touch(workspace_id);
   }
 
   /** 立即中断请求体读取，关闭流程随后等待句柄释放。 */
@@ -410,56 +440,60 @@ export class AgentWorkspaceService {
 
   /** 内容批次在写事务内校验并提交，文件批次先检查整批清单，避免提前改写来源。 */
   public async apply_workspace(): Promise<JsonRecord> {
-    return await this.exclusive(async () => {
-      const active = this.snapshots.require_active();
-      if (!this.snapshots.has_same_language(active)) {
-        await this.snapshots.clear_changes();
-        throw workspace_validation_error("agent_workspace_stale");
-      }
-      let parsed: ParsedAgentWorkspaceChanges;
-      try {
-        parsed = await prepare_agent_workspace_changes({
-          nativeFs: this.native_fs,
-          workspacePath: this.root_path,
-        });
-      } catch (error) {
-        await this.snapshots.clear_snapshot();
-        throw workspace_error_with_action(
-          error,
-          "workspace_run",
-          "agent_workspace_apply_prepare_failed",
+    return await this.exclusive(() =>
+      run_workspace_dir_exclusive(this.root_path, this.native_fs, async () => {
+        const active = this.snapshots.require_active();
+        if (!this.snapshots.has_same_language(active)) {
+          await this.snapshots.clear_changes();
+          throw workspace_validation_error("agent_workspace_stale");
+        }
+        let parsed: ParsedAgentWorkspaceChanges;
+        try {
+          parsed = await prepare_agent_workspace_changes({
+            nativeFs: this.native_fs,
+            workspacePath: this.root_path,
+          });
+        } catch (error) {
+          await this.snapshots.clear_snapshot();
+          throw workspace_error_with_action(
+            error,
+            "workspace_run",
+            "agent_workspace_apply_prepare_failed",
+          );
+        }
+        // 有文件记录（含坏行）就整批处理，仅工程知识不依赖资产归属，可以随文件提交。
+        if (
+          Object.values(parsed.files).some((rows) => rows.length > 0) ||
+          parsed.rejected.some((row) => row.scope === "files")
+        ) {
+          return this.apply_files(active, parsed);
+        }
+
+        const { batch, rejected } = parsed;
+        const has_content_changes =
+          batch.knowledge.length > 0 ||
+          batch.items.length > 0 ||
+          batch.prompts.length > 0 ||
+          batch.quality_rules.length > 0 ||
+          workspace_quality_kinds(batch).length > 0;
+        if (!has_content_changes) return this.finish_apply({}, rejected);
+
+        const ack = await this.commit(() =>
+          this.options.writeStore.apply_agent_workspace_changes({
+            projectPath: this.options.projectPath,
+            source: "agent_workspace_apply",
+            batch,
+          }),
         );
-      }
-      // 有文件记录（含坏行）就整批处理，仅工程知识不依赖资产归属，可以随文件提交。
-      if (
-        Object.values(parsed.files).some((rows) => rows.length > 0) ||
-        parsed.rejected.some((row) => row.scope === "files")
-      ) {
-        return this.apply_files(active, parsed);
-      }
-
-      const { batch, rejected } = parsed;
-      const has_content_changes =
-        batch.knowledge.length > 0 ||
-        batch.items.length > 0 ||
-        batch.prompts.length > 0 ||
-        batch.quality_rules.length > 0 ||
-        workspace_quality_kinds(batch).length > 0;
-      if (!has_content_changes) return this.finish_apply({}, rejected);
-
-      const ack = await this.commit(() =>
-        this.options.writeStore.apply_agent_workspace_changes({
-          projectPath: this.options.projectPath,
-          source: "agent_workspace_apply",
-          batch,
-        }),
-      );
-      return this.finish_apply(
-        ack.applied,
-        rejected.concat(classify_rejections(ack.rejected, active.revisions, ack.previousRevisions)),
-        ack.sectionRevisions,
-      );
-    });
+        return this.finish_apply(
+          ack.applied,
+          rejected.concat(
+            classify_rejections(ack.rejected, active.revisions, ack.previousRevisions),
+          ),
+          ack.sectionRevisions,
+        );
+      }),
+    );
   }
 
   /** 清单由工作区拥有，只有生效或基线漂移才清空。清理失败不得让已提交的批次被再次执行。 */

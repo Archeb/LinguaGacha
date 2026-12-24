@@ -189,3 +189,57 @@ it("共享主工作区时不重复复制到 work/subagents/ 并保留原始 work
   expect(fs.existsSync(path.join(sharedWorkDir, "subagents"))).toBe(false);
   expect(delivered[0]).toContain("[结果](work/robot-watch/4425563.html)");
 });
+
+it("主会话瞬态繁忙时自动重试投递回执，且超长输出截断前保留末尾 work/ 交付链接", async () => {
+  vi.useFakeTimers();
+  try {
+    const sharedWorkDir = create_temp_dir("lg-subagent-retry-");
+    let attempts = 0;
+    const delivered: string[] = [];
+    const mainProject = {
+      id: "main-1",
+      path: path.join(sharedWorkDir, "main.lg"),
+      agent: {
+        ensure_work_dir: vi.fn(async () => sharedWorkDir),
+        deliver_subagent_report: vi.fn(async (_runId: string, text: string) => {
+          attempts += 1;
+          if (attempts < 3) throw new Error("runtime.busy");
+          delivered.push(text);
+        }),
+      } as unknown as AgentService,
+    } as unknown as OpenProject<AgentService>;
+
+    const services = {
+      ensure_main_project: vi.fn(async () => ({})),
+      find_main_project: vi.fn(() => mainProject),
+      logManager: { warning: vi.fn() },
+    } as unknown as BackendServices<AgentService>;
+
+    const longBody =
+      "正文".repeat(7000) + "\n最终产物：[合集](work/pixiv-watch/daily/2026-12-24.html)";
+    const manager = new AgentSubagentManager({
+      services,
+      createSubagent: async () =>
+        ({
+          run_subagent_turn: async () => ({
+            status: "success",
+            messages: [longBody],
+            workDir: sharedWorkDir,
+          }),
+          stop: async () => ({}),
+          dispose: async () => {},
+        }) as unknown as AgentService,
+    });
+
+    const { done } = manager.spawn({ label: "超长报告", prompt: "执行", source: "agent" });
+    await vi.advanceTimersByTimeAsync(5000);
+    await done;
+
+    expect(attempts).toBe(3);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toContain("…（输出已截断）");
+    expect(delivered[0]).toContain("[2026-12-24.html](work/pixiv-watch/daily/2026-12-24.html)");
+  } finally {
+    vi.useRealTimers();
+  }
+});

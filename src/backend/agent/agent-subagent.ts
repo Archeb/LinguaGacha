@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
@@ -17,6 +18,8 @@ const MAX_HISTORY = 32;
 const MAX_PROMPT_LENGTH = 16_000;
 const MAX_LABEL_LENGTH = 80;
 const MAX_REPORT_LENGTH = 12_000;
+const DELIVER_RETRY_DELAYS_MS = [1000, 2000, 3000, 5000] as const;
+const MAX_DELIVER_WAIT_MS = 5 * 60_000;
 
 export type SubagentSource = "agent" | "schedule";
 export type SubagentStatus = "running" | "success" | "error" | "stopped";
@@ -224,6 +227,25 @@ function rewrite_subagent_artifact_paths(
   return rewritten;
 }
 
+function extract_work_links(text: string): string[] {
+  const links: string[] = [];
+  const seen = new Set<string>();
+  const pattern = /!?\[[^\]]*\]\((<[^>\r\n]+>|(?:[^()\r\n]|\([^()\r\n]*\))+)\)/gu;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[1]?.trim() ?? "";
+    if (!raw) continue;
+    const href =
+      raw.startsWith("<") && raw.endsWith(">")
+        ? raw.slice(1, -1).trim()
+        : raw.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, "").trim();
+    const clean = href.split(/[?#]/u, 1)[0]?.replace(/^\.\//u, "") ?? "";
+    if (!clean.startsWith("work/") || clean.endsWith("/") || seen.has(clean)) continue;
+    seen.add(clean);
+    links.push(clean);
+  }
+  return links;
+}
+
 function format_subagent_report(input: {
   id: string;
   label: string;
@@ -241,6 +263,8 @@ function format_subagent_report(input: {
     input.error ||
     (input.status === "success" ? "（无正文输出）" : "任务未能完成。");
   const body = rewrite_subagent_artifact_paths(rawBody, input.id, input.artifacts);
+  // 截断前提取正文中的 work/ 链接并与归档文件合并，防止超长输出截断末尾交付链接。
+  const allArtifacts = [...new Set([...input.artifacts, ...extract_work_links(body)])];
   const clippedBody =
     body.length > MAX_REPORT_LENGTH ? body.slice(0, MAX_REPORT_LENGTH) + "\n…（输出已截断）" : body;
   const lines = [
@@ -248,9 +272,9 @@ function format_subagent_report(input: {
     `任务：${input.label} (ID: ${input.id})`,
     `状态：${statusLabel}`,
   ];
-  if (input.artifacts.length > 0) {
-    lines.push("交付文件（已归档至主工作区，请使用以下完整路径）：");
-    for (const artifact of input.artifacts) {
+  if (allArtifacts.length > 0) {
+    lines.push("交付文件（请使用以下完整路径）：");
+    for (const artifact of allArtifacts) {
       const name = artifact.split("/").at(-1) ?? artifact;
       lines.push(`- [${name}](${artifact})`);
     }
@@ -258,7 +282,7 @@ function format_subagent_report(input: {
   lines.push("执行结果：", clippedBody);
   lines.push(
     "",
-    "请根据以上子任务执行结果，用简洁清晰的语言向用户汇报；若包含交付文件，请严格保留归档后的完整 Markdown 文件链接（work/subagents/...），方便用户查看或下载。",
+    "请根据以上子任务执行结果，用简洁清晰的语言向用户汇报；若包含交付文件，请严格保留上述完整 Markdown 文件链接，方便用户查看或下载。",
   );
   return lines.join("\n");
 }
@@ -448,31 +472,48 @@ export class AgentSubagentManager {
       record.summary = (messages.at(-1) ?? errorMessage ?? "").slice(0, 300);
     }
 
-    // 应用正在关闭时不再回传唤醒主会话。
+    // 应用正在关闭时不再回传唤醒主会话；遇主会话瞬态忙碌或提问阻塞时退避重试，避免静默丢汇报。
     if (!this.disposed) {
+      const report = format_subagent_report({
+        id: record.id,
+        label: record.label,
+        source: record.source,
+        status,
+        messages,
+        artifacts,
+        ...(errorMessage === undefined ? {} : { error: errorMessage }),
+      });
+      await this.deliver_report_with_retry(record.id, report);
+    }
+
+    return { id: record.id, status, messages, artifacts };
+  }
+
+  private async deliver_report_with_retry(runId: string, report: string): Promise<void> {
+    const deadline = Date.now() + MAX_DELIVER_WAIT_MS;
+    let attempt = 0;
+    while (!this.disposed) {
       try {
         await this.options.services.ensure_main_project();
         const mainProject = this.options.services.find_main_project();
         if (mainProject?.agent) {
-          const report = format_subagent_report({
-            id: record.id,
-            label: record.label,
-            source: record.source,
-            status,
-            messages,
-            artifacts,
-            ...(errorMessage === undefined ? {} : { error: errorMessage }),
-          });
-          await mainProject.agent.deliver_subagent_report(record.id, report);
+          await mainProject.agent.deliver_subagent_report(runId, report);
+          return;
         }
+        throw new Error("Main session agent is unavailable.");
       } catch (error) {
-        this.options.services.logManager.warning("Subagent 结果投递至主会话失败。", {
-          source: "subagent",
-          error,
-        });
+        if (this.disposed || Date.now() >= deadline) {
+          this.options.services.logManager.warning("Subagent 结果投递至主会话失败。", {
+            source: "subagent",
+            error,
+          });
+          return;
+        }
+        const waitMs =
+          DELIVER_RETRY_DELAYS_MS[Math.min(attempt, DELIVER_RETRY_DELAYS_MS.length - 1)]!;
+        attempt += 1;
+        await delay(waitMs).catch(() => undefined);
       }
     }
-
-    return { id: record.id, status, messages, artifacts };
   }
 }

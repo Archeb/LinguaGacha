@@ -211,6 +211,7 @@ export class GuiBackendBootstrap {
               images,
               paths: resources.paths,
               fixedWorkspaceId,
+              sharedWorkspace: fixedWorkspaceId !== undefined,
               projectPath: mainProject.path,
               cache: mainProject.cache,
               proofreading: mainProject.proofreading.query,

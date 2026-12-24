@@ -278,7 +278,7 @@ export class AgentSchedule {
         .filter((j) => !j.paused && j.next <= now)
         .sort((a, b) => a.next - b.next)) {
         if (this.subagents) {
-          // 统一通过独立后台 Subagent 执行，不阻塞主会话聊天；结果自动回传并唤醒主 Agent 汇报。
+          // 统一通过独立后台 Subagent 异步执行，不阻塞主会话与其他到期定时任务；结果自动回传并唤醒主 Agent 汇报。
           const next = job.daily
             ? next_daily(job.daily, now)
             : job.everyMinutes
@@ -293,42 +293,52 @@ export class AgentSchedule {
             paused: !job.daily && !job.everyMinutes,
             last: "running",
           };
-          this.save(this.jobs.map((j) => (j === job ? claimed : j)));
-          let status: string;
+          let spawned;
           try {
-            const { done } = this.subagents.spawn({
+            spawned = this.subagents.spawn({
               label: job.prompt.slice(0, 60),
               prompt: job.prompt,
               source: "schedule",
             });
-            ({ status } = await done);
           } catch (error) {
-            status = "error";
-            this.services.logManager.warning("定时任务子 Agent 执行失败。", {
+            if (error instanceof AgentToolError && error.details.code === "subagent.limit") break;
+            this.services.logManager.warning("定时任务派发子 Agent 失败。", {
               source: "schedule",
               error,
             });
+            continue;
           }
-          if (!this.timer && status === "stopped") status = "interrupted";
-          const failures = status === "error" ? job.failures + 1 : 0;
-          if (this.jobs.includes(claimed)) {
-            const finished = {
-              ...claimed,
-              failures,
-              last: status,
-              paused: claimed.paused || failures >= MAX_FAILURES || status === "stopped",
-            };
-            this.save(this.jobs.map((j) => (j === claimed ? finished : j)));
-          }
-          const mainProject = this.services.find_main_project();
-          this.publish({
-            chatId: mainProject?.agent?.session_snapshot()?.chatId ?? job.chatId,
-            projectId: mainProject?.id ?? "",
-            name: path.basename(mainProject?.path ?? job.project),
-            status,
-            telegram: false, // 结果已通过主会话模式 A 统一推送给桌面端和 Telegram，避免旁路重复发消息。
-          });
-          break;
+          this.save(this.jobs.map((j) => (j === job ? claimed : j)));
+          const baseFailures = job.failures;
+          void spawned.done
+            .then(({ status: runStatus }) => {
+              const status = !this.timer && runStatus === "stopped" ? "interrupted" : runStatus;
+              const failures = status === "error" ? baseFailures + 1 : 0;
+              if (this.jobs.includes(claimed)) {
+                const finished = {
+                  ...claimed,
+                  failures,
+                  last: status,
+                  paused: claimed.paused || failures >= MAX_FAILURES || status === "stopped",
+                };
+                this.save(this.jobs.map((j) => (j === claimed ? finished : j)));
+              }
+              const mainProject = this.services.find_main_project();
+              this.publish({
+                chatId: mainProject?.agent?.session_snapshot()?.chatId ?? job.chatId,
+                projectId: mainProject?.id ?? "",
+                name: path.basename(mainProject?.path ?? job.project),
+                status,
+                telegram: false, // 结果已通过主会话模式 A 统一推送给桌面端和 Telegram，避免旁路重复发消息。
+              });
+            })
+            .catch((error: unknown) => {
+              this.services.logManager.warning("定时任务子 Agent 收尾失败。", {
+                source: "schedule",
+                error,
+              });
+            });
+          continue;
         }
         let project = this.services.projects.find(job.project);
         const telegram =
