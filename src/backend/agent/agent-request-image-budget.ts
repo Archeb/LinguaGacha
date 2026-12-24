@@ -7,10 +7,33 @@ export type AgentRequestImageLimit = Readonly<{
   max_bytes: number; // 单次请求体估算字节上限
   max_images: number; // 单次请求允许携带的最大图片张数
 }>;
+const REQUEST_BUDGET_RATIO = 30 / 32; // 为协议封装预留空间
 export const DEFAULT_REQUEST_IMAGE_LIMIT: AgentRequestImageLimit = Object.freeze({
-  max_bytes: 30 * 1024 * 1024, // 兼容 32 MiB 网关上限，并让 40 张满额重图不撞字节线
+  max_bytes: 32 * 1024 * 1024 * REQUEST_BUDGET_RATIO, // 默认按 32 MiB 网关上限估算
   max_images: 40, // 对齐每批 10 张的 4 倍：稳态 20~40 张，兼顾上下文窗口与缓存命中
 });
+
+const JSON_BYTE_LENGTH_CACHE = new WeakMap<object, number>(); // 历史消息与工具声明按 SDK 快照复用
+
+/** 每轮采用当前目录与已探明路由限制中更严的一项，切换分支也不放宽。 */
+export function resolve_request_image_limit(
+  model: Pick<Model<Api>, "inputLimits">,
+  limit = DEFAULT_REQUEST_IMAGE_LIMIT,
+): AgentRequestImageLimit {
+  const maximum = model.inputLimits?.maxRequestBytes;
+  if (maximum === undefined) return limit;
+  const max_bytes = Math.floor(maximum * REQUEST_BUDGET_RATIO);
+  return max_bytes < limit.max_bytes ? { ...limit, max_bytes } : limit;
+}
+
+/** SDK 的历史快照可跨轮复用，可变请求则按本轮内容计量。 */
+function cached_json_byte_length(value: object): number {
+  const cached = JSON_BYTE_LENGTH_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const bytes = Buffer.byteLength(JSON.stringify(value));
+  if (Object.isFrozen(value)) JSON_BYTE_LENGTH_CACHE.set(value, bytes);
+  return bytes;
+}
 
 const IMAGE_OVERHEAD = 128; // Base64 之外的供应商图片块封装估值（字节）
 const TEXT_OVERHEAD = 32; // 单条文本块的 JSON 封装估值（字节）
@@ -18,8 +41,6 @@ const MESSAGE_OVERHEAD = 64; // 单条消息外壳的 JSON 封装估值（字节
 const RETAIN_RATIO = 0.5; // 超限时从高水位回撤到的低水位留存比例
 const RETRY_RATIO = 0.75; // 自适应收紧时的折减比例
 const MISTRAL_IMAGE_LIMIT = "3051"; // Mistral 图片张数超限错误码
-const VERCEL_GATEWAY_PROVIDER = "vercel-ai-gateway"; // Vercel 官方网关供应商标识
-const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh"; // Vercel 官方网关主机名
 
 // 覆盖代理改写为 HTTP 400 后的请求体超限，避免落入 `pi-ai` 误触全文摘要。
 const REQUEST_BODY_TOO_LARGE =
@@ -44,19 +65,9 @@ type PrepareRequestImagesOptions = Readonly<{
   floor?: number; // 同分支内已确认的最低省略张数下界，防止旧图复活打穿前缀缓存
   jpeg?: Readonly<{
     limit: AgentRequestImageLimit; // 转码前预筛使用的当前预算，避免转换注定被省略的旧图
-    convert: (bytes: Uint8Array) => Promise<string>; // 将单张非 JPEG 原图转为 Base64 JPEG
+    convert: (image: Readonly<ImageContent>) => Promise<string>; // 将单张非 JPEG 原图转为 Base64 JPEG
   }>;
 }>;
-
-/** 自定义供应商也能直连官方网关，代理地址则依赖供应商标识。 */
-export function requires_jpeg_request_images(
-  model: Pick<Model<Api>, "provider" | "baseUrl">,
-): boolean {
-  return (
-    model.provider === VERCEL_GATEWAY_PROVIDER ||
-    URL.parse(model.baseUrl)?.hostname === VERCEL_GATEWAY_HOST
-  );
-}
 
 /** 同一条消息只在第一张被省略的图片处提示一次。 */
 function notice(count: number): string {
@@ -132,10 +143,10 @@ export async function prepare_request_images(
 
   // 不序列化图片或仅供界面使用的工具详情。系统消息也可能携带提示词和工具声明。
   let non_image_bytes = Buffer.byteLength(context.systemPrompt ?? "");
-  if (context.tools) non_image_bytes += Buffer.byteLength(JSON.stringify(context.tools));
+  if (context.tools) non_image_bytes += cached_json_byte_length(context.tools);
   for (const message of context.messages) {
     if (message.role === "assistant" || message.role === "system") {
-      non_image_bytes += Buffer.byteLength(JSON.stringify(message));
+      non_image_bytes += cached_json_byte_length(message);
       continue;
     }
     non_image_bytes += MESSAGE_OVERHEAD;
@@ -189,7 +200,7 @@ export async function prepare_request_images(
     for (const image of images.slice(min_cut)) {
       const { part } = image;
       if (part.mimeType === "image/jpeg") continue;
-      const data = await options.jpeg.convert(Buffer.from(part.data, "base64"));
+      const data = await options.jpeg.convert(part);
       replacements.set(part, { type: "image", mimeType: "image/jpeg", data });
       image.bytes = data.length + IMAGE_OVERHEAD;
     }

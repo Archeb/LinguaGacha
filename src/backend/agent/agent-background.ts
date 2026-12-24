@@ -87,7 +87,8 @@ export function create_memory_agent_store(): AgentChatStorePort {
     read_batch: async <T>(callback: () => Promise<T>) => callback(),
     create: async (id: string) => {
       record = { id, data: { uploads: [] } };
-      return record;
+      storage = new MemoryStorage();
+      return { record, storage };
     },
     replace_id: async (current: AgentChatRecord, id: string) => {
       record = {

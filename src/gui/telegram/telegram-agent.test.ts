@@ -41,9 +41,10 @@ function create_snapshot(
     doing: null,
     pendingQuestion: null,
     inputQueue: { paused: false, canSendNow: true, items: [] },
-    runOutput: null,
+    runOutput: {},
     completedRound: null,
     skills: [],
+    subagents: [],
     entries,
   };
 }

@@ -123,15 +123,16 @@ function create_backend_api_dependency_rule() {
   };
 }
 
-/** CLI 入口与其可达依赖都不能携带 GUI Agent、API 或底层存储实现。 */
+/** CLI 的运行依赖不能引入公开 HTTP API、GUI 或前端。存储与缓存只允许经后端服务间接使用。 */
 function create_cli_dependency_rule() {
   return {
     name: "CLI 后端依赖边界",
     check: (context) => {
       const errors = [];
       const forbidden_runtime_roots = [
-        path.join(context.project_root, "src", "backend", "agent"),
         path.join(context.project_root, "src", "backend", "api"),
+        path.join(context.project_root, "src", "gui"),
+        path.join(context.project_root, "src", "frontend"),
       ];
       const forbidden_direct_roots = [
         path.join(context.project_root, "src", "backend", "cache"),
@@ -155,7 +156,7 @@ function create_cli_dependency_rule() {
           }
           errors.push({
             line: import_entry.line,
-            message: "CLI 只能消费共享业务服务，不得依赖 Agent、API、存储或缓存实现",
+            message: "CLI 只能消费共享业务与组合根，不得直接依赖存储或缓存实现",
             relative_path,
           });
         }
@@ -408,11 +409,10 @@ function create_native_fs_boundary_rule() {
           if (!["node:fs", "node:fs/promises"].includes(import_entry.specifier)) {
             continue;
           }
-          // 独立工作区进程直接使用 Node IO，宿主通过 NativeFs 处理 ASAR 和平台差异。
+          // 独立工作区引导直接使用 Node IO，其余后端与 SDK 统一经 NativeFs 处理 ASAR 和平台差异。
           if (
             relative_path === NATIVE_FS_RELATIVE_PATH ||
-            relative_path === AGENT_RUNTIME_BOOTSTRAP_PATH ||
-            relative_path === "src/backend/agent/node/prepare.ts"
+            relative_path === AGENT_RUNTIME_BOOTSTRAP_PATH
           ) {
             continue;
           }

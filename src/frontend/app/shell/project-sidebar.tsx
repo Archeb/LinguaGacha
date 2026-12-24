@@ -28,8 +28,8 @@ import type { AgentChatStore } from "@frontend/app/session/agent/agent-chat-stor
 import { read_file_paths } from "@frontend/app/desktop/source-paths";
 import { CountdownRing } from "@frontend/widgets/countdown-ring/countdown-ring";
 import { FileDropTarget } from "@frontend/widgets/interactions/file-drop-target";
+import { StatusMark } from "@frontend/widgets/status-mark";
 import "@frontend/widgets/inline-action-button.css";
-import "@frontend/widgets/status-mark.css";
 
 /** 已打开工程的倒计时逐秒更新，重渲染范围限于状态指示器。 */
 function OpenProjectStatusMark({
@@ -45,13 +45,7 @@ function OpenProjectStatusMark({
     return <CountdownRing size="sm" remaining_percent={countdown.remainingPercent} aria-hidden />;
   }
 
-  return (
-    <span
-      className={busy ? "status-mark status-mark--pulse" : "status-mark"}
-      data-status={busy ? "busy" : "open"}
-      aria-hidden="true"
-    />
-  );
+  return <StatusMark tone={busy ? "running" : "success"} />;
 }
 
 /** 最近记录与打开列表来自不同入口，Windows 路径按大小写不敏感的方式比较。 */
@@ -211,7 +205,6 @@ function ProjectRow({
   const is_main = project?.snapshot.main === true;
   const temporary = project?.snapshot.temporary === true;
   const disabled = busy || lifecycle.busy;
-  // 临时工程会在运行任务前转正，状态位只需呈现未命名身份。
 
   /** 未打开的最近工程也可直接定位磁盘文件。 */
   function reveal(): void {
@@ -235,14 +228,13 @@ function ProjectRow({
             />
           }
         >
+          {/* 临时工程会在运行任务前转正，状态位只需呈现未命名身份。 */}
           {temporary ? (
-            <svg className="project-status-mark--temporary" viewBox="0 0 10 10" aria-hidden="true">
-              <circle cx="5" cy="5" r="3.75" />
-            </svg>
+            <StatusMark tone="dashed" />
           ) : is_main && !busy ? (
             <Home className="sidebar-row__icon" size={14} aria-hidden="true" />
           ) : project === undefined ? (
-            <span className="status-mark" data-status="closed" aria-hidden="true" />
+            <StatusMark tone="muted" />
           ) : (
             <OpenProjectStatusMark store={project.agentChat} busy={busy} />
           )}

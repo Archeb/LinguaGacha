@@ -684,7 +684,11 @@ export class TelegramAgent {
           usage.cacheWrite,
         chat.tokenSpeed ? chat.tokenSpeed.tokensPerSecond + " tokens/s" : "",
         "队列 " + chat.inputQueue.items.length + (chat.inputQueue.paused ? " · 已暂停" : ""),
-        chat.runOutput?.line?.slice(-500),
+        Object.values(chat.runOutput)
+          .map((output) => output.line)
+          .filter(Boolean)
+          .join("\n")
+          .slice(-500),
       ]
         .filter(Boolean)
         .join("\n"),
@@ -949,8 +953,12 @@ export class TelegramAgent {
         ];
       }),
     );
-    if (details && chat.runOutput)
-      await this.api.text([chat.runOutput.stdout, chat.runOutput.stderr].join("\n"));
+    if (details) {
+      const outputs = Object.values(chat.runOutput)
+        .flatMap((output) => [output.stdout, output.stderr])
+        .filter(Boolean);
+      if (outputs.length > 0) await this.api.text(outputs.join("\n"));
+    }
   }
 
   private async revise(
