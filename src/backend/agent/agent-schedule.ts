@@ -14,7 +14,7 @@ import type { JsonRecord } from "../../domain/json";
 import { AppError, is_app_error } from "../../shared/error";
 import type { BackendServices } from "../bootstrap/backend-services";
 import type { AgentService } from "./agent-service";
-import type { AgentSubagentManager } from "./agent-subagent";
+import type { AgentBackgroundManager } from "./agent-background";
 import { AgentToolError, agent_tool_result, define_agent_tool } from "./tool-definition";
 
 const MINUTE = 60_000;
@@ -115,7 +115,7 @@ export class AgentSchedule {
   constructor(
     private readonly services: BackendServices<AgentService>,
     private readonly publish: (payload: AgentScheduleEvent) => void,
-    private readonly subagents?: AgentSubagentManager,
+    private readonly subagents?: AgentBackgroundManager,
   ) {
     this.file = services.app.paths.get_user_data_path("schedules.json");
     try {

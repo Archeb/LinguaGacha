@@ -75,7 +75,7 @@ import type { PiModelCatalogReader } from "../llm/pi-model-catalog";
 import { create_agent_read_skill_tool } from "./tools/read-skill";
 import { create_memory_tool, memory_prompt } from "./tools/memory";
 import type { AgentSchedule } from "./agent-schedule";
-import type { AgentSubagentManager, SubagentSource } from "./agent-subagent";
+import type { AgentBackgroundManager, SubagentSource } from "./agent-background";
 import { create_agent_ask_user_tool } from "./tools/ask-user";
 import { AgentInputQueue } from "./agent-input-queue";
 import type { AgentWorkspacePort } from "./workspace/service";
@@ -110,7 +110,7 @@ export type AgentChatStorePort = Pick<
 
 type AgentServiceOptions = {
   schedule?: AgentSchedule;
-  subagentManager?: AgentSubagentManager;
+  subagentManager?: AgentBackgroundManager;
   subagent?: { runId: string; label: string; source: SubagentSource };
   fixedWorkspaceId?: string | undefined; // 主会话永久复用同一工作区目录，重置对话只清上下文。
   initialModel?: AgentChatModelBinding | null | undefined; // Subagent 继承主会话当前选定的模型与思考等级。

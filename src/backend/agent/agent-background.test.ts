@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { AgentSubagentManager } from "./agent-subagent";
+import { AgentBackgroundManager } from "./agent-background";
 import type { AgentService } from "./agent-service";
 import type { BackendServices, OpenProject } from "../bootstrap/backend-services";
 
@@ -45,7 +45,7 @@ it("spawn 执行独立子任务、归档 work/ 产物并按模式 A 投递回执
   } as unknown as BackendServices<AgentService>;
 
   const disposeSpy = vi.fn(async () => {});
-  const manager = new AgentSubagentManager({
+  const manager = new AgentBackgroundManager({
     services,
     createSubagent: async () =>
       ({
@@ -110,7 +110,7 @@ it("subagent 工具支持 spawn、list 和 stop", async () => {
     logManager: { warning: vi.fn() },
   } as unknown as BackendServices<AgentService>;
 
-  const manager = new AgentSubagentManager({
+  const manager = new AgentBackgroundManager({
     services,
     createSubagent: async () =>
       ({
@@ -169,7 +169,7 @@ it("共享主工作区时不重复复制到 work/subagents/ 并保留原始 work
     logManager: { warning: vi.fn() },
   } as unknown as BackendServices<AgentService>;
 
-  const manager = new AgentSubagentManager({
+  const manager = new AgentBackgroundManager({
     services,
     createSubagent: async () =>
       ({
@@ -217,7 +217,7 @@ it("主会话瞬态繁忙时自动重试投递回执，且超长输出截断前�
 
     const longBody =
       "正文".repeat(7000) + "\n最终产物：[合集](work/pixiv-watch/daily/2026-12-24.html)";
-    const manager = new AgentSubagentManager({
+    const manager = new AgentBackgroundManager({
       services,
       createSubagent: async () =>
         ({

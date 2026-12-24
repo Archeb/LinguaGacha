@@ -11,7 +11,7 @@ import type { AgentImageHost } from "../../shared/agent-image";
 import { AgentImageService } from "../agent/agent-image-service";
 import { AgentService, load_agent_resources } from "../agent/agent-service";
 import { AgentSchedule } from "../agent/agent-schedule";
-import { AgentSubagentManager, create_memory_agent_store } from "../agent/agent-subagent";
+import { AgentBackgroundManager, create_memory_agent_store } from "../agent/agent-background";
 import { ProjectOperationGate } from "../runtime-operation-gate";
 import { AgentWorkspaceDirectories } from "../agent/workspace/directories";
 import { default_native_fs } from "../../native/native-fs";
@@ -59,7 +59,7 @@ export class GuiBackendBootstrap {
   private directories: AgentWorkspaceDirectories | null = null; // 关闭时等待后台工作区回收收尾。
   private services: BackendServices<AgentService> | null = null;
   private schedule?: AgentSchedule;
-  private subagents: AgentSubagentManager | undefined;
+  private subagents: AgentBackgroundManager | undefined;
   private event_stream: ApiStreamHub | null = null;
   private execution: AgentExecutionRuntime | null = null; // Agent 停止后统一释放共享执行资源。
   private package_sources: AgentPackageSources | null = null; // 跨工程切换保留，应用关闭时释放。
@@ -177,7 +177,7 @@ export class GuiBackendBootstrap {
       this.package_sources = package_sources;
       const protectedChatIds = new Set<string>();
       const agent_resources = load_agent_resources(resources.paths);
-      const subagents = new AgentSubagentManager({
+      const subagents = new AgentBackgroundManager({
         services,
         createSubagent: (mainProject, meta) => {
           const subagentGate = new ProjectOperationGate();

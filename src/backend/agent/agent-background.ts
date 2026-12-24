@@ -312,7 +312,7 @@ export interface AgentSubagentManagerOptions {
  * 统一管理全应用的后台 Subagent（包括主 Agent 派发的子任务和定时任务）。
  * 每个 Subagent 在隔离的内存会话与临时工作区运行，结束后将产物归档并将结果投递回唯一主会话。
  */
-export class AgentSubagentManager {
+export class AgentBackgroundManager {
   private readonly runs = new Map<string, SubagentRunRecord>();
   private disposed = false;
 
@@ -363,10 +363,10 @@ export class AgentSubagentManager {
     return { snapshot: to_snapshot(record), done: record.done };
   }
 
-  /** 为主 Agent 提供的子任务派发与管理工具。 */
+  /** 为主 Agent 提供的后台异步任务派发与管理工具（不与上游同步并行 subagent 冲突）。 */
   public tool() {
     return define_agent_tool({
-      name: "subagent",
+      name: "background_task",
       executionMode: "sequential",
       parameters: subagent_parameters,
       description:
